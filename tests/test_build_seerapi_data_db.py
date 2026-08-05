@@ -1243,6 +1243,20 @@ def test_parse_pet_partner_data_keeps_badge_cost_and_skill_upgrade() -> None:
 
 def test_merge_writes_item_exchange_prices(tmp_path) -> None:
     database = tmp_path / "seerapi-data.sqlite"
+    with sqlite3.connect(database) as connection:
+        connection.executescript(
+            """
+            CREATE TABLE soulmark (
+                id INTEGER PRIMARY KEY, intensified INTEGER NOT NULL,
+                is_adv INTEGER NOT NULL, intensified_to_id INTEGER
+            );
+            CREATE TABLE petsoulmarklink (
+                pet_id INTEGER NOT NULL, soulmark_id INTEGER NOT NULL
+            );
+            INSERT INTO soulmark VALUES (1, 0, 0, NULL);
+            INSERT INTO petsoulmarklink VALUES (1000, 1);
+            """
+        )
     price = builder.ItemExchangePrice(
         source_key="battlepass_shop",
         source_name="战令商店",
@@ -1357,6 +1371,13 @@ def test_merge_writes_item_exchange_prices(tmp_path) -> None:
     )
 
     with sqlite3.connect(database) as connection:
+        display = connection.execute(
+            "SELECT pet_id, soulmark_id FROM pet_soulmark_display"
+        ).fetchall()
+        assert display == [(1000, 1)]
+        assert connection.execute(
+            "SELECT name FROM sqlite_master WHERE name = 'pet_special_effect'"
+        ).fetchone() is None
         row = connection.execute(
             """
             SELECT
