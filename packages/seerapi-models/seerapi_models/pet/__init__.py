@@ -36,6 +36,7 @@ from .petbook import (
 )
 from .soulmark import Soulmark, SoulmarkORM, SoulmarkTagCategory, SoulmarkTagORM
 from .soulmark_display import PetSoulmarkDisplayAdditionORM, PetSoulmarkDisplayORM
+from .special_effect import PetSpecialEffectORM, PetSpecialEffectSourceORM
 
 __all__ = [
     'BaseStatORM',
@@ -66,6 +67,8 @@ __all__ = [
     'PetSkinSeriesSubTypeORM',
     'PetSoulmarkDisplayAdditionORM',
     'PetSoulmarkDisplayORM',
+    'PetSpecialEffectORM',
+    'PetSpecialEffectSourceORM',
     'PetVipBuffCategory',
     'PetVipBuffORM',
     'SkillInPet',

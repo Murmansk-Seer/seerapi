@@ -1253,6 +1253,8 @@ def test_merge_writes_item_exchange_prices(tmp_path) -> None:
             CREATE TABLE petsoulmarklink (
                 pet_id INTEGER NOT NULL, soulmark_id INTEGER NOT NULL
             );
+            CREATE TABLE glossary_entry (id INTEGER PRIMARY KEY, name TEXT NOT NULL, desc TEXT);
+            CREATE TABLE petglossaryentrylink (pet_id INTEGER NOT NULL, glossary_entry_id INTEGER NOT NULL);
             INSERT INTO soulmark VALUES (1, 0, 0, NULL);
             INSERT INTO petsoulmarklink VALUES (1000, 1);
             """
@@ -1375,9 +1377,7 @@ def test_merge_writes_item_exchange_prices(tmp_path) -> None:
             "SELECT pet_id, soulmark_id FROM pet_soulmark_display"
         ).fetchall()
         assert display == [(1000, 1)]
-        assert connection.execute(
-            "SELECT name FROM sqlite_master WHERE name = 'pet_special_effect'"
-        ).fetchone() is None
+        assert connection.execute("SELECT count(*) FROM pet_special_effect").fetchone() == (0,)
         row = connection.execute(
             """
             SELECT

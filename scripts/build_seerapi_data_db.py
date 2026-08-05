@@ -33,6 +33,9 @@ from PIL import Image, UnidentifiedImageError
 from solaris.analyze.output.pet_soulmark_display_facts import (
     replace_pet_soulmark_display_facts,
 )
+from solaris.analyze.output.pet_special_effect_facts import (
+    replace_pet_special_effect_facts,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 OUTPUT_DB = ROOT / os.environ.get("SEERAPI_DATA_OUTPUT", "seerapi-data.sqlite")
@@ -3687,6 +3690,7 @@ def _merge_ironsbot_tables(
             """
         )
         soulmark_display = replace_pet_soulmark_display_facts(conn, now=now)
+        special_effects, special_effect_sources = replace_pet_special_effect_facts(conn, now=now)
         deduplicated_soulmark_icons = sorted(
             {
                 (
@@ -3967,6 +3971,8 @@ def _merge_ironsbot_tables(
             "special_effect_status_source_url": SPECIAL_EFFECT_STATUS_URL,
             "pet_soulmark_display_count": str(soulmark_display.display_rows),
             "pet_soulmark_display_addition_count": str(soulmark_display.addition_rows),
+            "pet_special_effect_count": str(special_effects),
+            "pet_special_effect_source_count": str(special_effect_sources),
             "pet_partner_group_count": str(len(pet_partner_data.groups)),
             "pet_partner_upgrade_count": str(len(pet_partner_data.upgrades)),
             "pet_partner_source_url": PARTNER_CONTRACTS_URL,
