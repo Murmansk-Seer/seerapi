@@ -179,3 +179,16 @@ def test_final_release_contract_rejects_wrong_schema_version(tmp_path: Path) -> 
 
     with pytest.raises(ValueError, match='version mismatch'):
         finalize_release_contract(database)
+
+
+@pytest.mark.parametrize('table', ['pet_special_effect', 'pet_effect_panel'])
+def test_final_release_rejects_structured_pet_effect_tables(
+    tmp_path: Path, table: str
+) -> None:
+    database = tmp_path / 'release.sqlite'
+    _create_release(database)
+    with sqlite3.connect(database) as connection:
+        connection.execute(f'CREATE TABLE {table} (id INTEGER)')
+        connection.commit()
+    with pytest.raises(ValueError, match='structured pet effect'):
+        finalize_release_contract(database)
