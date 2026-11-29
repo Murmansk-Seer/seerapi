@@ -175,7 +175,7 @@ def _replace_special_effect_tables(
         )
         for fact in ordered_facts
         for source in sorted(
-            fact.sources,
+            fact.sources | fact.display_sources,
             key=lambda source: (
                 source.kind,
                 source.id,

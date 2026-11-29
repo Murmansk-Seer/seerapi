@@ -29,6 +29,10 @@ COLOR_TOKEN = re.compile(
     r'\[color=(#[0-9a-fA-F]{6})\]|\[/color\]|\[sprite name=\w+\]|([^\[]+|\[)'
 )
 EFFECT_SEPARATORS = re.compile(r'[\s、，,；;/]+')
+DISPLAY_REFERENCE = re.compile(
+    r'(?:附加|施加|获得|进入|解除|移除|失去|保留|触发)\s*'
+    r'([^|，。；：！？、,.;:!?\r\n]+)'
+)
 
 
 def _highlighted_terms(value: str | None, colors: Iterable[str]) -> list[str]:
@@ -525,6 +529,45 @@ def _add_linked_glossaries(
             )
 
 
+def _add_display_text_references(
+    connection: sqlite3.Connection, facts: SpecialEffectFactAccumulator
+) -> None:
+    """Publish exact mentions of an established effect, not application evidence."""
+    by_pet: dict[int, dict[str, list[SpecialEffectFact]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
+    for fact in facts.facts:
+        by_pet[fact.pet_id][fact.name].append(fact)
+
+    def add(pet_id: int, source: EffectSource, raw: str) -> None:
+        names = by_pet.get(pet_id)
+        if not names:
+            return
+        plain = ''.join(match.group(2) or '' for match in COLOR_TOKEN.finditer(raw))
+        for match in DISPLAY_REFERENCE.finditer(plain):
+            name = match[1].strip()
+            matches = names.get(name, ())
+            if len(name) < 2 or len(matches) != 1:
+                continue
+            fact = matches[0]
+            if fact.display_in_pet_info and not any(
+                existing.kind == source.kind and existing.id == source.id
+                for existing in fact.sources
+            ):
+                fact.display_sources.add(source)
+
+    for pet_id, skill_id, skill_name, raw in _skill_texts(connection):
+        add(
+            pet_id,
+            EffectSource('skill', skill_id, 'display_text_reference', skill_name),
+            raw,
+        )
+    for pet_id, soulmark_id, raw in _soulmark_texts(connection):
+        add(
+            pet_id, EffectSource('soulmark', soulmark_id, 'display_text_reference'), raw
+        )
+
+
 def collect_pet_special_effect_facts(
     connection: sqlite3.Connection,
     *,
@@ -544,6 +587,7 @@ def collect_pet_special_effect_facts(
     add_panel_references(connection, facts, statuses_by_name, issues)
     assign_icon_identities(connection, facts, issues)
     assign_pet_info_visibility(connection, facts, issues)
+    _add_display_text_references(connection, facts)
     return facts, issues
 
 

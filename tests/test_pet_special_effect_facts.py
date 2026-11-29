@@ -256,6 +256,56 @@ def test_confirmed_status_adds_only_applicable_sibling_art() -> None:
     ).fetchall() == [(20, '20')]
 
 
+def test_display_text_references_require_an_explicit_whole_effect() -> None:
+    connection = _connection()
+    connection.execute("INSERT INTO pet VALUES (42, 'Test pet')")
+    connection.execute("""
+        INSERT INTO skill (id,name,info) VALUES
+        (31,'Test skill','[color=#57c975]下场时[/color]附加已知效果；附加短词强化；附加同名效果；附加未知效果；描述里提到旁观效果。'),
+        (32,'Marked skill','附加[color=#f35555]已知效果[/color]')
+    """)
+    connection.execute('INSERT INTO skillinpetorm VALUES (42,31),(42,32)')
+    connection.execute("""
+        INSERT INTO soulmark VALUES (9,'','[sprite name=dot1]获得魂印效果','','0','0',NULL)
+    """)
+    connection.execute('INSERT INTO petsoulmarklink VALUES (42,9)')
+    facts = SpecialEffectFactAccumulator()
+    names = ('已知效果', '短词', '同名效果', '同名效果', '旁观效果', '魂印效果')
+    for sid, name in enumerate(names, 100):
+        fact = facts.add(
+            pet_id=42,
+            name=name,
+            description='Status description',
+            status_id=sid,
+            source=EffectSource('pet_effect_panel', sid, 'panel_heading_unique_status'),
+        )
+        if sid == 100:
+            fact.sources.add(
+                EffectSource('skill', 32, 'skill_highlight_exact', 'Marked skill')
+            )
+    resolution._add_display_text_references(connection, facts)
+    assert all(
+        source.rule != 'display_text_reference'
+        for fact in facts.facts
+        for source in fact.sources
+    )
+    _replace_special_effect_tables(connection, facts, [], now=1.0)
+    assert connection.execute(
+        'SELECT effect_key,source_kind,source_id,source_detail '
+        "FROM pet_special_effect_source WHERE resolution_rule='display_text_reference' "
+        'ORDER BY effect_key'
+    ).fetchall() == [
+        ('s:100', 'skill', 31, 'Test skill'),
+        ('s:105', 'soulmark', 9, None),
+    ]
+    assert connection.execute('SELECT COUNT(*) FROM pet_special_effect').fetchone() == (
+        len(names),
+    )
+    assert connection.execute(
+        'SELECT COUNT(*) FROM pet_special_effect_icon'
+    ).fetchone() == (0,)
+
+
 def test_link_sources_preserve_shared_child_and_direct_evidence() -> None:
     connection = _connection()
     connection.execute("INSERT INTO pet VALUES (9000, 'Test pet')")
@@ -334,9 +384,13 @@ def test_duplicate_effect_names_use_direct_glossary_or_record_ambiguity(
     if linked:
         assert not issues
         sources = connection.execute(
-            "SELECT source_id FROM pet_special_effect_source WHERE source_kind='soulmark' ORDER BY source_id"
+            'SELECT source_id,resolution_rule FROM pet_special_effect_source '
+            "WHERE source_kind='soulmark' ORDER BY source_id"
         ).fetchall()
-        assert sources == []
+        assert sources == [
+            (1739, 'display_text_reference'),
+            (1939, 'display_text_reference'),
+        ]
     else:
         assert [row[0] for row in issues] == [223, 224]
         assert all(

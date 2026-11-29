@@ -91,6 +91,7 @@ class SpecialEffectFact:
     icons: list[EffectIcon] = field(default_factory=list)
     display_in_pet_info: bool = True
     sources: set[EffectSource] = field(default_factory=set)
+    display_sources: set[EffectSource] = field(default_factory=set)
 
     @property
     def sort_id(self) -> int | None:

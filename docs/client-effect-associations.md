@@ -49,6 +49,10 @@ be silently merged or duplicated.
   unrestricted or restricted to that same pet. A status already bound to a
   different effect is not reused. Display-only references never assign an
   additional battle status ID.
+- `display_text_reference` records an explicit, whole-effect mention in a pet's
+  own skill or soulmark text when the effect is already known and unique for
+  that pet. It is a presentation label, not an ownership or application link.
+  It is collected after icon and visibility resolution and cannot affect them.
 - A branch name can select a variant only inside a state ID independently
   confirmed for that same pet. Distinct candidate states remain ambiguous;
   global name/description joins never establish this context. Record the state
