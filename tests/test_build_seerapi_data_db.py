@@ -3509,7 +3509,10 @@ def test_merge_writes_item_exchange_prices(tmp_path) -> None:
                 )
             ],
         ),
-        context=builder._release_publication_context(),
+        context=replace(
+            builder._release_publication_context(),
+            load_asset_repository_snapshots=lambda: {},
+        ),
     )
 
     with sqlite3.connect(database) as connection:
