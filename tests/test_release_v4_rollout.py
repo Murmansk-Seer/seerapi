@@ -73,20 +73,19 @@ def test_workflow_has_no_legacy_database_release_paths() -> None:
     workflow = Path('.github/workflows/build-seerapi-data-db.yml').read_text(
         encoding='utf-8'
     )
-    assert workflow.count('seerapi-data-latest') == 1
-    assert 'gh release download seerapi-data-latest' in workflow
-    assert 'release_v4_weekly_bootstrap.py stage' in workflow
+    assert 'seerapi-data-latest' not in workflow
+    assert 'release_v5_bootstrap.py' in workflow
     assert 'seerapi-data-history"' not in workflow
-    assert 'tag_name: seerapi-data-v4' in workflow
-    assert 'release-tag: seerapi-data-v4' in workflow
-    assert 'seerapi-data-v4-history' in workflow
+    assert 'tag_name: seerapi-data-v5' in workflow
+    assert 'release-tag: seerapi-data-v5' in workflow
+    assert 'seerapi-data-v5-history' in workflow
     assert workflow.index('id: verify_release') < workflow.index(
-        'Advertise verified v4 database digest'
+        'Advertise verified v5 database digest'
     )
-    publish_marker = workflow.split('Advertise verified v4 database digest', 1)[1]
+    publish_marker = workflow.split('Advertise verified v5 database digest', 1)[1]
     assert "if: steps.verify_release.outcome == 'success'" in publish_marker
     assert (
-        'gh release upload seerapi-data-v4 seerapi-v4-verified.sha256' in publish_marker
+        'gh release upload seerapi-data-v5 seerapi-v5-verified.sha256' in publish_marker
     )
 
 
@@ -97,7 +96,7 @@ def test_first_v4_publication_is_blocked_without_comparison_history() -> None:
     step = workflow.split('name: Download previous published database', 1)[1].split(
         'name: Pin a verified pre-maintenance content baseline', 1
     )[0]
-    assert 'First v4 publication blocked' in step
+    assert 'First v5 publication blocked' in step
     assert 'exit 1' in step.split('else', 1)[1]
     assert workflow.index(
         'name: Download previous published database'

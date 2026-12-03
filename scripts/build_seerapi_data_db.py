@@ -300,7 +300,7 @@ CONFIG_TEXT_ASSETS = {
     AUTOCARD_SEASON_EFFECT_BYTES_NAME,
     AUTOCARD_CHIP_BYTES_NAME,
 }
-SEERAPI_SCHEMA_CONTRACT_VERSION = '4'
+SEERAPI_SCHEMA_CONTRACT_VERSION = '5'
 SEERAPI_SCHEMA_CONTRACT_VERSION_KEY = 'seerapi_schema_contract_version'
 RENDER_ASSET_MANIFEST_CONTRACT_VERSION = '3'
 RENDER_ASSET_MANIFEST_CONTRACT_VERSION_KEY = 'render_asset_manifest_contract_version'
@@ -509,6 +509,10 @@ def _release_source_loader() -> ReleaseSourceLoader:
             ),
         ),
         logger=logger,
+        verified_game_dll_hash=os.environ.get(
+            'SEERAPI_DATA_VERIFIED_GAME_DLL_HASH', ''
+        ),
+        code_evidence=os.environ.get('SEERAPI_DATA_STATUS_PREDICATES', ''),
     )
 
 
