@@ -22,7 +22,7 @@ from seerapi_models.somua_source import validate_somua_source
 from seerapi_models.source_reference import validate_unresolved_pet_references
 from solaris.utils import parse_unity_datetime
 
-SCHEMA_CONTRACT_VERSION = '4'
+SCHEMA_CONTRACT_VERSION = '5'
 SCHEMA_CONTRACT_VERSION_KEY = 'seerapi_schema_contract_version'
 SCHEMA_TABLES_KEY = 'seerapi_schema_tables'
 SCHEMA_FINGERPRINT_KEY = 'seerapi_schema_fingerprint'
@@ -68,12 +68,18 @@ GENERATED_RELEASE_TABLES = frozenset(
         'soulmark_icon_render_issue',
         'special_effect_status',
         'special_effect_status_variant',
+        'pet_effect_panel',
+        'pet_special_effect_icon_candidate',
+        'pet_special_effect_artwork_evidence',
+        'special_effect_glossary_icon',
+        'special_effect_status_display_rule',
+        'special_effect_status_config',
     }
 )
 
 
 def required_release_tables() -> frozenset[str]:
-    """Return the complete producer-owned schema required by contract v4."""
+    """Return the complete producer-owned schema required by contract v5."""
 
     return frozenset(SQLModel.metadata.tables) | GENERATED_RELEASE_TABLES
 
@@ -127,22 +133,17 @@ def finalize_release_contract(database: Path) -> tuple[str, ...]:
             raise ValueError(
                 f'release is missing required tables: {", ".join(missing)}'
             )
-        forbidden = sorted(
-            table
-            for table in tables
-            if table.startswith('pet_special_effect')
-            or table
-            in {
-                'pet_effect_panel',
-                'special_effect_glossary_icon',
-                'special_effect_status_display_rule',
-                'special_effect_status_config',
-            }
-        )
-        if forbidden:
+        effect_columns = {
+            r[1] for r in connection.execute('PRAGMA table_info(pet_special_effect)')
+        }
+        if 'display_in_pet_info' not in effect_columns:
             raise ValueError(
-                f'release contains structured pet effect tables: {forbidden}'
+                'release is missing pet_special_effect.display_in_pet_info'
             )
+        if connection.execute(
+            'SELECT 1 FROM pet_special_effect WHERE display_in_pet_info IS NULL OR display_in_pet_info NOT IN (0,1) LIMIT 1'
+        ).fetchone():
+            raise ValueError('invalid pet_special_effect.display_in_pet_info flag')
         version = connection.execute(
             'SELECT value FROM seerapi_metadata WHERE key = ?',
             (SCHEMA_CONTRACT_VERSION_KEY,),

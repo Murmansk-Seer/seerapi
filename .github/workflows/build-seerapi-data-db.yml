@@ -22,6 +22,10 @@ on:
       - "scripts/preview_cycle_*.py"
       - "scripts/maintenance_*.py"
       - "scripts/preview_window_dll.py"
+      - "scripts/client_effect_sources.py"
+      - "scripts/client_effect_asset_requests.py"
+      - "scripts/status_icon_asset_requests.py"
+      - "scripts/client_effect_predicates.py"
       - "scripts/release_*.py"
       - "packages/**"
       - "pyproject.toml"
@@ -74,6 +78,8 @@ jobs:
       preview_cycle_end: ${{ steps.preview_cycle.outputs.preview_cycle_end }}
       preview_manifest_version: ${{ steps.preview_cycle.outputs.preview_manifest_version }}
       preview_dll_hash: ${{ steps.preview_cycle.outputs.preview_dll_hash }}
+      preview_dll_sha256: ${{ steps.preview_cycle.outputs.preview_dll_sha256 }}
+      status_predicates: ${{ steps.preview_cycle.outputs.status_predicates }}
       preview_ui_hash: ${{ steps.preview_cycle.outputs.preview_ui_hash }}
       maintenance_start: ${{ steps.source_check.outputs.maintenance_start }}
       maintenance_end: ${{ steps.source_check.outputs.maintenance_end }}
@@ -114,8 +120,8 @@ jobs:
         with:
           mode: restore
 
-      - name: Select v4 checkpoint namespace
-        run: python scripts/release_v4_state.py select
+      - name: Select v5 checkpoint namespace
+        run: python scripts/release_v5_state.py select
 
       - name: Record planned checkpoint revision
         id: pipeline_state_ref
@@ -378,7 +384,10 @@ jobs:
           python -m pip install
           -e packages/seerapi-models
           -e packages/solaris
-          UnityPy Pillow
+          UnityPy Pillow pytest
+
+      - name: Verify effect artwork references before building the release
+        run: python -m pytest -q tests/test_pet_effect_reference_artwork.py tests/test_pet_effect_branch_artwork.py
 
       - name: Download official ConfigPackage cache
         uses: actions/download-artifact@v4
@@ -393,9 +402,9 @@ jobs:
           set -euo pipefail
           mkdir -p .cache/effect-icon-png .previous
           previous_db=.previous/seerapi-data.sqlite
-          python scripts/release_v4_state.py download "${previous_db}"
+          python scripts/release_v5_state.py download "${previous_db}"
           if [ -s "${previous_db}" ]; then
-            python scripts/release_v4_state.py verify "${previous_db}"
+            python scripts/release_v5_state.py verify "${previous_db}"
             SEERAPI_DATA_EFFECT_ICON_PNG_CACHE_DIR=.cache/effect-icon-png \
               python scripts/build_seerapi_data_db.py \
                 --seed-effect-icon-cache "${previous_db}"
@@ -483,8 +492,8 @@ jobs:
         with:
           mode: restore
 
-      - name: Select v4 checkpoint namespace
-        run: python scripts/release_v4_state.py select
+      - name: Select v5 checkpoint namespace
+        run: python scripts/release_v5_state.py select
 
       - name: Verify planned checkpoint is unchanged
         env:
@@ -537,6 +546,8 @@ jobs:
       - name: Build SeerAPI database
         env:
           SEERAPI_DATA_UPSTREAM_SEERAPI_PATH: ${{ runner.temp }}/api-data.sqlite
+          SEERAPI_DATA_VERIFIED_GAME_DLL_HASH: ${{ needs.plan.outputs.preview_dll_sha256 }}
+          SEERAPI_DATA_STATUS_PREDICATES: ${{ needs.plan.outputs.status_predicates }}
           SEERAPI_DATA_EFFECT_ICON_PREFER_FLASH: "0"
           SEERAPI_DATA_EFFECT_ICON_PNG_CACHE_DIR: .cache/effect-icon-png
           SEERAPI_DATA_OFFICIAL_PACKAGE_CACHE_DIR: .cache/official-packages
@@ -554,24 +565,25 @@ jobs:
         run: |
           set -euo pipefail
           previous_db="${RUNNER_TEMP}/previous-seerapi-data.sqlite"
-          python scripts/release_v4_state.py download "${previous_db}"
+          python scripts/release_v5_state.py download "${previous_db}"
           if [ ! -s "${previous_db}" ]; then
             test "${CYCLE_STATUS}" = confirmed
-            legacy_dir="${RUNNER_TEMP}/legacy-weekly-readonly"
+            legacy_dir="${RUNNER_TEMP}/v4-weekly-readonly"
             mkdir -p "${legacy_dir}"
             key="$(python -c 'from scripts.maintenance_baseline import baseline_boundary; import sys; print(baseline_boundary(sys.argv[1]).date())' "${CYCLE_START}")"
-            gh release download seerapi-data-latest --repo "${GITHUB_REPOSITORY}" \
-              --pattern seerapi-data.sqlite --pattern seerapi-data.sqlite.sha256 --dir "${legacy_dir}"
-            gh release download seerapi-maintenance-baselines --repo "${GITHUB_REPOSITORY}" \
+            python scripts/release_v4_state.py download "${previous_db}"
+            test -s "${previous_db}"
+            gh release download seerapi-v4-maintenance-baselines --repo "${GITHUB_REPOSITORY}" \
               --pattern "maintenance-${key}.sqlite" --pattern "maintenance-${key}.sqlite.sha256" \
               --pattern "maintenance-${key}.json" --dir "${legacy_dir}"
-            projected_baseline="${RUNNER_TEMP}/bootstrap-comparison-v4.sqlite"
-            python scripts/release_v4_weekly_bootstrap.py stage "${legacy_dir}" \
-              "${previous_db}" "${projected_baseline}" "${CYCLE_START}"
-            echo "V4_BOOTSTRAP_BASELINE=${projected_baseline}" >> "$GITHUB_ENV"
+            baseline="${legacy_dir}/maintenance-${key}.sqlite"
+            python scripts/release_v5_bootstrap.py "${previous_db}" "${baseline}" \
+              "${baseline}.sha256" "${legacy_dir}/maintenance-${key}.json" "${CYCLE_START}"
+            echo "V4_BOOTSTRAP_BASELINE=${baseline}" >> "$GITHUB_ENV"
+          else
+            python scripts/release_v5_state.py verify "${previous_db}"
           fi
           if [ -s "${previous_db}" ]; then
-            python scripts/release_v4_state.py verify "${previous_db}"
             comparison_db="${previous_db}"
             version_info="$(
               python scripts/release_version_info.py \
@@ -584,7 +596,7 @@ jobs:
             echo "PREVIOUS_SEERAPI_DATA_DB=${comparison_db}" >> "$GITHUB_ENV"
             echo "Downloaded previous comparison database."
           else
-            echo "::error::First v4 publication blocked: no verified weekly comparison predecessor."
+            echo "::error::First v5 publication blocked: no verified weekly comparison predecessor."
             exit 1
           fi
 
@@ -597,16 +609,28 @@ jobs:
           set -euo pipefail
           if [ -n "${CYCLE_START}" ] && [ "${CYCLE_STATUS}" = "confirmed" ]; then
             baseline_path="${RUNNER_TEMP}/maintenance-baseline.sqlite"
-            options=()
             if [ -n "${V4_BOOTSTRAP_BASELINE:-}" ]; then
-              options+=(--bootstrap-projection "${V4_BOOTSTRAP_BASELINE}")
+              baseline_path="${V4_BOOTSTRAP_BASELINE}"
+            else
+              python scripts/maintenance_baseline.py \
+                --start "${CYCLE_START}" --output "${baseline_path}" \
+                --repository "${GITHUB_REPOSITORY}"
+              if [ ! -s "${baseline_path}" ]; then
+                # Until a v5 snapshot is old enough, use only the same cycle's
+                # verified v4 maintenance pin as a read-only comparison input.
+                legacy_dir="${RUNNER_TEMP}/v4-weekly-pin-readonly"
+                mkdir -p "${legacy_dir}"
+                key="$(python -c 'from scripts.maintenance_baseline import baseline_boundary; import sys; print(baseline_boundary(sys.argv[1]).date())' "${CYCLE_START}")"
+                gh release download seerapi-v4-maintenance-baselines --repo "${GITHUB_REPOSITORY}" \
+                  --pattern "maintenance-${key}.sqlite" --pattern "maintenance-${key}.sqlite.sha256" \
+                  --pattern "maintenance-${key}.json" --dir "${legacy_dir}"
+                baseline_path="${legacy_dir}/maintenance-${key}.sqlite"
+                PYTHONPATH="scripts:${PYTHONPATH:-}" python -c 'from pathlib import Path; from release_v5_bootstrap import verify_baseline; import sys; verify_baseline(*(Path(arg) for arg in sys.argv[1:4]), sys.argv[4])' \
+                  "${baseline_path}" "${baseline_path}.sha256" "${legacy_dir}/maintenance-${key}.json" "${CYCLE_START}"
+              fi
             fi
-            python scripts/maintenance_baseline.py \
-              --start "${CYCLE_START}" --output "${baseline_path}" \
-              --repository "${GITHUB_REPOSITORY}" "${options[@]}"
-            if [ -f "${baseline_path}" ]; then
-              echo "PREVIEW_CYCLE_BASELINE=${baseline_path}" >> "$GITHUB_ENV"
-            fi
+            test -f "${baseline_path}" || { echo '::error::No verified v5 maintenance baseline'; exit 1; }
+            echo "PREVIEW_CYCLE_BASELINE=${baseline_path}" >> "$GITHUB_ENV"
           fi
 
       - name: Collect API data source-history additions
@@ -802,12 +826,12 @@ jobs:
           HISTORY_ASSET: ${{ steps.history_snapshot.outputs.asset }}
         run: |
           set -euo pipefail
-          tag="seerapi-data-v4-history"
+          tag="seerapi-data-v5-history"
           if ! gh release view "${tag}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             gh release create "${tag}" \
               --repo "${GITHUB_REPOSITORY}" \
               --title "SeerAPI Historical Data DBs" \
-              --notes "Contract v4 snapshots; the five newest official ConfigPackage versions are retained." \
+              --notes "Contract v5 snapshots; the five newest official ConfigPackage versions are retained." \
               --latest=false
           fi
           gh release upload "${tag}" \
@@ -822,7 +846,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag="seerapi-data-v4-history"
+          tag="seerapi-data-v5-history"
           mapfile -t versions < <(
             gh release view "${tag}" --repo "${GITHUB_REPOSITORY}" --json assets \
               --jq '.assets[].name' \
@@ -961,7 +985,7 @@ jobs:
         id: upload_release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: seerapi-data-v4
+          tag_name: seerapi-data-v5
           name: SeerAPI Data DB
           make_latest: false
           body: |
@@ -995,7 +1019,7 @@ jobs:
           set -euo pipefail
           directory="${RUNNER_TEMP}/verify-published-release"
           mkdir -p "$directory"
-          gh release download seerapi-data-v4 --repo "$GITHUB_REPOSITORY" \
+          gh release download seerapi-data-v5 --repo "$GITHUB_REPOSITORY" \
             --pattern 'seerapi-data.sqlite*' --dir "$directory" --clobber
           cmp seerapi-data.sqlite.sha256 "$directory/seerapi-data.sqlite.sha256"
           (cd "$directory" && sha256sum --check seerapi-data.sqlite.sha256)
@@ -1027,16 +1051,16 @@ jobs:
 
       - name: Persist verified publication checkpoint
         if: steps.verify_release.outcome == 'success'
-        run: python scripts/release_v4_state.py merge
+        run: python scripts/release_v5_state.py merge
 
-      - name: Advertise verified v4 database digest
+      - name: Advertise verified v5 database digest
         if: steps.verify_release.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          cp seerapi-data.sqlite.sha256 seerapi-v4-verified.sha256
-          gh release upload seerapi-data-v4 seerapi-v4-verified.sha256 --repo "$GITHUB_REPOSITORY" --clobber
+          cp seerapi-data.sqlite.sha256 seerapi-v5-verified.sha256
+          gh release upload seerapi-data-v5 seerapi-v5-verified.sha256 --repo "$GITHUB_REPOSITORY" --clobber
 
       - name: Publish verified publication checkpoint
         if: steps.verify_release.outcome == 'success'
@@ -1058,7 +1082,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         with:
           jobs: ${{ toJSON(needs) }}
-          release-tag: seerapi-data-v4
+          release-tag: seerapi-data-v5
           evidence: '{"published":"${{ needs.build.outputs.published }}","blocked":${{ needs.plan.result == ''skipped'' || needs.plan.outputs.blocked == ''true'' }},"source":"${{ needs.plan.outputs.remote_sha }}","config_source":"${{ needs.plan.outputs.config_source }}","published_source":"${{ needs.plan.outputs.published_source }}","config_version":"${{ needs.plan.outputs.remote_config_package_version }}","build_commit":"${{ needs.plan.outputs.build_sha }}","skip":"${{ needs.plan.outputs.skip }}"}'
   result:
     if: ${{ always() }}
