@@ -1,5 +1,6 @@
 """Fail-closed checks for rebinding a v5 portrait publication."""
 
+from email.message import Message
 import json
 from urllib.error import HTTPError, URLError
 
@@ -38,7 +39,7 @@ def test_released_manifest_must_match_reviewed_git_rows(tmp_path):
     ('error', 'expected_attempts'),
     [
         (URLError(TimeoutError()), 3),
-        (HTTPError('https://example.test', 404, 'Not found', {}, None), 1),
+        (HTTPError('https://example.test', 404, 'Not found', Message(), None), 1),
     ],
 )
 def test_only_transient_download_errors_retry(monkeypatch, error, expected_attempts):
