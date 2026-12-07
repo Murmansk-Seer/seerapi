@@ -50,7 +50,7 @@ maintainer approval.
 ## Murmansk-Seer operation
 
 The fork's **Verify v5 Portrait Corrections** workflow runs after a successful
-v5 database workflow. For a new digest it verifies the database and both
+v5 database workflow, with hourly catch-up at minute 23. For a new digest it verifies the database and both
 markers, the released rules and PNGs, the frozen v5 mirror portraits, and
 official model aliases, dependencies, and camera settings. It only changes
 the optional index after those checks. An unexpected official change requires
