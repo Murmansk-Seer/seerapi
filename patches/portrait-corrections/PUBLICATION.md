@@ -72,3 +72,16 @@ otherwise render the fresh official image and retain the inactive local record
 for inspection or removal. If the official image already matches the
 replacement, no overlay is necessary. A different replacement for the same ID
 requires an explicit override; importing another ID never replaces it.
+# Unified v5 data
+
+The default SQLite includes effective portrait PNGs in
+`pet_portrait_correction`, keyed by display ID. Official asset provenance in
+`render_asset_manifest` stays unchanged so clients can still compare against
+the official original. Consumers that do not read the new table retain their
+legacy portrait behavior.
+
+Official portrait and model evidence is checked before writing the release.
+The release carries `seer-supplement-index.json`, which binds the database
+digest, calculator-compatible projection of the existing Jiuqing restoration,
+and the existing per-display-ID portrait rules. The calculator uses one
+selection flow; it does not replace its official cache.
