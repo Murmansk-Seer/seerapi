@@ -1,0 +1,88 @@
+name: Verify v5 Portrait Corrections
+
+on:
+  workflow_run:
+    workflows: [Build SeerAPI Data DB]
+    branches: [main]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: v5-portrait-corrections-index
+  cancel-in-progress: false
+
+jobs:
+  verify-and-refresh:
+    if: >-
+      github.repository == 'Murmansk-Seer/seerapi' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE: seerapi-data-v5
+      MANIFEST: portrait-corrections-manifest.json
+      INDEX: portrait-corrections-index.json
+      PYTHONPATH: scripts:patches/portrait-corrections
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify the existing publication and every correction
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/portrait-v5"
+          mkdir "$work"
+          release_path="repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE"
+          gh api "$release_path" > "$work/release.json"
+          asset_digest() {
+            jq -er --arg name "$1" '.assets[]|select(.name==$name)|.digest|select(test("^sha256:[a-f0-9]{64}$"))' "$work/release.json"
+          }
+          database_hash="$(asset_digest seerapi-data.sqlite)"
+          database_hash="${database_hash#sha256:}"
+          gh release download "$RELEASE" -R "$GITHUB_REPOSITORY" -p "$INDEX" -D "$work"
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]] &&
+             [[ "$(jq -er .publication.database_sha256 "$work/$INDEX")" == "$database_hash" ]]; then
+            echo 'Portrait index already binds this database.'
+            exit 0
+          fi
+          gh release download "$RELEASE" -R "$GITHUB_REPOSITORY" -D "$work" \
+            -p seerapi-data.sqlite -p seerapi-data.sqlite.sha256 -p seerapi-v5-verified.sha256 \
+            -p "$MANIFEST" -p 'portrait-[0-9]*.png'
+          for file in "$work"/*; do
+            name="${file##*/}"
+            [[ "$name" == release.json ]] && continue
+            actual="$(sha256sum "$file" | cut -d' ' -f1)"
+            [[ "$(asset_digest "$name")" == "sha256:$actual" ]]
+          done
+          cmp "$work/seerapi-v5-verified.sha256" "$work/seerapi-data.sqlite.sha256"
+          [[ "$(cat "$work/seerapi-v5-verified.sha256")" == "$database_hash  seerapi-data.sqlite" ]]
+          python -m pip install 'Pillow==12.0.0'
+          config_commit="$(gh api repos/Murmansk-Seer/config-sources/git/ref/heads/main --jq .object.sha)"
+          python -c 'from pathlib import Path; import sys; from refresh import check_baseline; check_baseline(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3])' \
+            "$work/seerapi-data.sqlite" "$work/$MANIFEST" "$config_commit"
+          python patches/portrait-corrections/publication.py \
+            --database "$work/seerapi-data.sqlite" --database-sha256 "$database_hash" \
+            --manifest "$work/$MANIFEST" \
+            --manifest-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE/$MANIFEST" \
+            --output "$work/next"
+          if cmp -s "$work/$INDEX" "$work/next/$INDEX"; then
+            echo 'Verified portrait index is unchanged.'
+            exit 0
+          fi
+          gh api "$release_path" > "$work/release.json"
+          [[ "$(asset_digest seerapi-data.sqlite)" == "sha256:$database_hash" ]]
+          manifest_hash="$(sha256sum "$work/$MANIFEST" | cut -d' ' -f1)"
+          [[ "$(asset_digest "$MANIFEST")" == "sha256:$manifest_hash" ]]
+          marker_digest="$(sha256sum "$work/seerapi-v5-verified.sha256" | cut -d' ' -f1)"
+          [[ "$(asset_digest seerapi-v5-verified.sha256)" == "sha256:$marker_digest" ]]
+          gh release upload "$RELEASE" "$work/next/$INDEX" -R "$GITHUB_REPOSITORY" --clobber
+          gh release download "$RELEASE" -R "$GITHUB_REPOSITORY" -p "$INDEX" -D "$work/readback"
+          cmp "$work/next/$INDEX" "$work/readback/$INDEX"
