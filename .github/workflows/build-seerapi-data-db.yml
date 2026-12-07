@@ -25,6 +25,7 @@ on:
       - "scripts/client_effect_predicates.py"
       - "scripts/release_*.py"
       - "packages/**"
+      - "patches/portrait-corrections/**"
       - "pyproject.toml"
       - "uv.lock"
       - "scripts/check_api_data_publication.py"
@@ -764,6 +765,20 @@ jobs:
             --mount-repository "${GITHUB_REPOSITORY}" \
             --mount-revision "${{ steps.mount_assets.outputs.revision }}"
 
+      - name: Verify and embed corrected portraits
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONFIG_SOURCE_COMMIT: ${{ needs.plan.outputs.config_source }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="${RUNNER_TEMP}/v5-effective-portraits"
+          mkdir -p "$work"
+          gh release download seerapi-data-v5 --repo "$GITHUB_REPOSITORY" --dir "$work" \
+            --pattern portrait-corrections-manifest.json --pattern 'portrait-[0-9]*.png'
+          PYTHONPATH=scripts python patches/portrait-corrections/embed.py seerapi-data.sqlite \
+            "$work/portrait-corrections-manifest.json" "$CONFIG_SOURCE_COMMIT"
+
       - name: Validate final release contract
         id: source_quality
         env:
@@ -977,6 +992,18 @@ jobs:
       - name: Generate SHA256 checksum
         run: sha256sum seerapi-data.sqlite > seerapi-data.sqlite.sha256
 
+      - name: Bind unified correction discovery to the final database
+        shell: bash
+        run: |
+          set -euo pipefail
+          read -r database_sha _ < seerapi-data.sqlite.sha256
+          work="${RUNNER_TEMP}/v5-effective-portraits"
+          PYTHONPATH=scripts python patches/portrait-corrections/supplement_index.py \
+            seerapi-data.sqlite "$database_sha" "$work/portrait-corrections-manifest.json" \
+            patches/portrait-corrections/jiuqing_supplement.json \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/seerapi-data-v5" \
+            seer-supplement-index.json
+
       - name: Upload to Release
         id: upload_release
         uses: softprops/action-gh-release@v2
@@ -1005,6 +1032,8 @@ jobs:
           files: |
             seerapi-data.sqlite
             seerapi-data.sqlite.sha256
+            seer-supplement-index.json
+            patches/portrait-corrections/jiuqing_supplement.json
             effect-icon-render-report.md
 
       - name: Verify actual published database
@@ -1017,6 +1046,10 @@ jobs:
           mkdir -p "$directory"
           gh release download seerapi-data-v5 --repo "$GITHUB_REPOSITORY" \
             --pattern 'seerapi-data.sqlite*' --dir "$directory" --clobber
+          gh release download seerapi-data-v5 --repo "$GITHUB_REPOSITORY" --dir "$directory" \
+            --pattern seer-supplement-index.json --pattern jiuqing_supplement.json
+          cmp seer-supplement-index.json "$directory/seer-supplement-index.json"
+          cmp patches/portrait-corrections/jiuqing_supplement.json "$directory/jiuqing_supplement.json"
           cmp seerapi-data.sqlite.sha256 "$directory/seerapi-data.sqlite.sha256"
           (cd "$directory" && sha256sum --check seerapi-data.sqlite.sha256)
           python scripts/release_contract.py --database "$directory/seerapi-data.sqlite" \
