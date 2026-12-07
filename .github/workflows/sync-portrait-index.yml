@@ -30,6 +30,8 @@ jobs:
       RELEASE: seerapi-data-latest
       MANIFEST: portrait-corrections-manifest.json
       INDEX: portrait-corrections-index.json
+      SHARED: seer-supplement-index.json
+      SUPPLEMENT: jiuqing_supplement.json
       PYTHONPATH: scripts:patches/portrait-corrections
     steps:
       - uses: actions/checkout@v4
@@ -49,15 +51,9 @@ jobs:
           }
           database_hash="$(asset_digest seerapi-data.sqlite)"
           database_hash="${database_hash#sha256:}"
-          gh release download "$RELEASE" -R "$GITHUB_REPOSITORY" -p "$INDEX" -D "$work"
-          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]] &&
-             [[ "$(jq -er .publication.database_sha256 "$work/$INDEX")" == "$database_hash" ]]; then
-            echo 'Portrait index already binds this database.'
-            exit 0
-          fi
           gh release download "$RELEASE" -R "$GITHUB_REPOSITORY" -D "$work" \
             -p seerapi-data.sqlite -p seerapi-data.sqlite.sha256 -p seerapi-data-verified.sha256 \
-            -p "$MANIFEST" -p 'portrait-[0-9]*.png'
+            -p "$MANIFEST" -p "$INDEX" -p "$SHARED" -p "$SUPPLEMENT" -p 'portrait-[0-9]*.png'
           for file in "$work"/*; do
             name="${file##*/}"
             [[ "$name" == release.json ]] && continue
@@ -75,16 +71,22 @@ jobs:
             --manifest "$work/$MANIFEST" \
             --manifest-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE/$MANIFEST" \
             --output "$work/next"
-          if cmp -s "$work/$INDEX" "$work/next/$INDEX"; then
-            echo 'Verified portrait index is unchanged.'
+          python patches/portrait-corrections/supplement_index.py \
+            "$work/seerapi-data.sqlite" "$database_hash" "$work/$MANIFEST" "$work/$SUPPLEMENT" \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE" "$work/next/$SHARED"
+          if cmp -s "$work/$INDEX" "$work/next/$INDEX" && cmp -s "$work/$SHARED" "$work/next/$SHARED"; then
+            echo 'Both verified indexes are unchanged.'
             exit 0
           fi
-          gh api "$release_path" > "$work/release.json"
-          [[ "$(asset_digest seerapi-data.sqlite)" == "sha256:$database_hash" ]]
-          manifest_hash="$(sha256sum "$work/$MANIFEST" | cut -d' ' -f1)"
-          [[ "$(asset_digest "$MANIFEST")" == "sha256:$manifest_hash" ]]
-          marker_digest="$(sha256sum "$work/seerapi-data-verified.sha256" | cut -d' ' -f1)"
-          [[ "$(asset_digest seerapi-data-verified.sha256)" == "sha256:$marker_digest" ]]
-          gh release upload "$RELEASE" "$work/next/$INDEX" -R "$GITHUB_REPOSITORY" --clobber
-          gh release download "$RELEASE" -R "$GITHUB_REPOSITORY" -p "$INDEX" -D "$work/readback"
+          gh api "$release_path" > "$work/current-release.json"
+          original_snapshot="$(jq -c '[.assets[] | {name,digest}] | sort_by(.name)' "$work/release.json" | sha256sum | cut -d' ' -f1)"
+          current_snapshot="$(jq -c '[.assets[] | {name,digest}] | sort_by(.name)' "$work/current-release.json" | sha256sum | cut -d' ' -f1)"
+          [[ "$original_snapshot" == "$current_snapshot" ]]
+          for name in "$INDEX" "$SHARED"; do
+            if ! cmp -s "$work/$name" "$work/next/$name"; then
+              gh release upload "$RELEASE" "$work/next/$name" -R "$GITHUB_REPOSITORY" --clobber
+            fi
+          done
+          gh release download "$RELEASE" -R "$GITHUB_REPOSITORY" -p "$INDEX" -p "$SHARED" -D "$work/readback"
           cmp "$work/next/$INDEX" "$work/readback/$INDEX"
+          cmp "$work/next/$SHARED" "$work/readback/$SHARED"
