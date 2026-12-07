@@ -46,3 +46,29 @@ fall back to a previous correction catalog just because a new one is empty.
 This contract does not deploy an endpoint. Release workflow wiring and API
 hosting are separate deployment steps, and the public SeerAPI host requires
 maintainer approval.
+
+## Murmansk-Seer operation
+
+The fork's **Verify v5 Portrait Corrections** workflow runs after a successful
+v5 database workflow. For a new digest it verifies the database and both
+markers, the released rules and PNGs, the frozen v5 mirror portraits, and
+official model aliases, dependencies, and camera settings. It only changes
+the optional index after those checks. An unexpected official change requires
+review; even matching replacement pixels alone do not authorize retirement.
+
+The fork's Pages workflow checks for a new verified index at minutes 13 and
+43 of each hour. It rechecks the active database digest, release marker,
+manifest and PNG digests before deployment. An unchanged index is a no-op;
+a mismatch keeps the previous Pages deployment. Follow the current v5
+verification marker rather than accepting an old index during this interval.
+Neither workflow writes to the official portrait cache or changes the v5
+database. The two published URLs may temporarily disagree during deployment;
+clients must not apply new entries from a mismatched pair.
+
+Re-downloading server data replaces only official inputs. Installed corrections
+remain in a separate local store keyed by display ID. An installed correction
+may be used while the official pixels, bundle, geometry and model still match;
+otherwise render the fresh official image and retain the inactive local record
+for inspection or removal. If the official image already matches the
+replacement, no overlay is necessary. A different replacement for the same ID
+requires an explicit override; importing another ID never replaces it.
