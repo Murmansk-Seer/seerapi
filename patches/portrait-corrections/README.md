@@ -1,6 +1,8 @@
 # Temporary Seer portrait corrections / 临时立绘修正
 
-This optional patch does not change the SeerAPI database or release workflow.
+The current SeerAPI feed embeds verified portrait corrections. This directory
+also supplies the shared discovery indexes and optional client overlay export;
+all official runtime assets use `seerapi-data-latest`.
 
 - [立绘错误报告及对照图索引](REPORT.md)
 - [逐项证据与指纹](entries.md) · [结构化证据](evidence.json)

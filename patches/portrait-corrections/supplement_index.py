@@ -1,4 +1,4 @@
-"""Build a shared, version-bound calculator index from verified v5 assets."""
+"""Build a shared, publication-bound calculator index from current verified assets."""
 
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ def build_index(
                 'SELECT name, type_id FROM pet WHERE id = ?', (pet_id,)
             ).fetchone()
             == (pet['name'], pet['type_id']),
-            'Supplement pet does not match the v5 catalog',
+            'Supplement pet does not match the current catalog',
         )
         stats = pet['base_stats']
         require(
@@ -52,7 +52,7 @@ def build_index(
                     'speed',
                 )
             ),
-            'Supplement base stats do not match the v5 catalog',
+            'Supplement base stats do not match the current catalog',
         )
         require(
             sorted(
@@ -63,7 +63,7 @@ def build_index(
                 )
             )
             == sorted(mark['id'] for mark in data['soulmarks']),
-            'Supplement soulmark links do not match the v5 catalog',
+            'Supplement soulmark links do not match the current catalog',
         )
         skills = db.execute(
             'SELECT skill_id, learning_level, is_fifth FROM skillinpetorm '
@@ -76,7 +76,7 @@ def build_index(
                 (skill['id'], skill['learning_level'], int(skill['is_fifth']))
                 for skill in data['skills']
             ),
-            'Supplement skill links do not match the v5 catalog',
+            'Supplement skill links do not match the current catalog',
         )
         portraits = db.execute(
             'SELECT display_id, replacement_sha256 FROM pet_portrait_correction'
@@ -85,7 +85,7 @@ def build_index(
     require(
         dict(portraits)
         == {row['id']: row['replacement']['sha256'] for row in corrections},
-        'Published portrait manifest does not match the embedded v5 portraits',
+        'Published portrait manifest does not match the embedded current portraits',
     )
     base_url = base_url.rstrip('/')
     items = [

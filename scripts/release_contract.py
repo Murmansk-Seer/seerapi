@@ -77,7 +77,7 @@ GENERATED_RELEASE_TABLES = frozenset(
 
 
 def required_release_tables() -> frozenset[str]:
-    """Return the complete producer-owned schema required by contract v5."""
+    """Return the complete producer-owned schema required by the current runtime feed."""
 
     return frozenset(SQLModel.metadata.tables) | GENERATED_RELEASE_TABLES
 
