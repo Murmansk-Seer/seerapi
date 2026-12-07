@@ -1,4 +1,23 @@
-# Current data cutover
+# One current SeerAPI data feed
+
+SeerAPI maintains one current runtime dataset. Do not assign it a release
+number, add a numbered channel, or select SQLite readers by a schema version.
+The release tag, verification marker, cache path, and pipeline checkpoint
+must not encode a runtime version. Old runtime releases and their fallback
+logic can be retired after every live consumer passes the cutover.
+
+An official configuration timestamp and a SHA-256 digest identify the data
+that was built. They support freshness checks, reproducibility, and weekly
+comparisons; they do not select a runtime format. If the SQLite structure
+changes, coordinate the required tables and columns between the producer
+and live consumers before publishing. Keep integrity, schema fingerprint,
+and checksum verification.
+
+This policy applies to the organization runtime dataset, not upstream
+Solaris or Python package versions. Keep weekly comparison snapshots,
+maintenance boundaries, and their original bindings and checksums.
+
+## Cutover
 
 The runtime producer publishes to `seerapi-data-latest`. The verified digest
 is `seerapi-data-verified.sha256`. Publication checks SQLite integrity, the
@@ -26,6 +45,10 @@ runtime release until production consumers have passed the cutover.
   release verification and the weekly baseline workflow.
 - `175fd9e` integrates effect artwork and release checks across both parents.
 
-These are functional changes, not standalone version bumps. The candidate
-keeps their ancestry and removes obsolete runtime version handling in a new
-commit.
+These commits mix runtime version handling with functional work. Any local
+history rewrite must isolate only the runtime numbering changes, retain the
+effect relationships, checksum validation, weekly comparisons, and merge
+parents, and reproduce the approved candidate tree exactly before replacing
+local main. Verify a complete backup and preserve the original local main
+head separately before making that replacement. This document does not
+authorize pushing a rewritten main.
