@@ -118,7 +118,7 @@ jobs:
           mode: restore
 
       - name: Select current checkpoint namespace
-        run: python scripts/release_v5_state.py select
+        run: python scripts/release_current_state.py select
 
       - name: Record planned checkpoint revision
         id: pipeline_state_ref
@@ -399,9 +399,9 @@ jobs:
           set -euo pipefail
           mkdir -p .cache/effect-icon-png .previous
           previous_db=.previous/seerapi-data.sqlite
-          python scripts/release_v5_state.py download "${previous_db}"
+          python scripts/release_current_state.py download "${previous_db}"
           if [ -s "${previous_db}" ]; then
-            python scripts/release_v5_state.py verify "${previous_db}"
+            python scripts/release_current_state.py verify "${previous_db}"
             SEERAPI_DATA_EFFECT_ICON_PNG_CACHE_DIR=.cache/effect-icon-png \
               python scripts/build_seerapi_data_db.py \
                 --seed-effect-icon-cache "${previous_db}"
@@ -490,7 +490,7 @@ jobs:
           mode: restore
 
       - name: Select current checkpoint namespace
-        run: python scripts/release_v5_state.py select
+        run: python scripts/release_current_state.py select
 
       - name: Verify planned checkpoint is unchanged
         env:
@@ -562,9 +562,9 @@ jobs:
         run: |
           set -euo pipefail
           previous_db="${RUNNER_TEMP}/previous-seerapi-data.sqlite"
-          python scripts/release_v5_state.py download "${previous_db}"
+          python scripts/release_current_state.py download "${previous_db}"
           if [ -s "${previous_db}" ]; then
-            python scripts/release_v5_state.py verify "${previous_db}"
+            python scripts/release_current_state.py verify "${previous_db}"
             comparison_db="${previous_db}"
             version_info="$(
               python scripts/release_version_info.py \
@@ -1059,7 +1059,7 @@ jobs:
 
       - name: Persist verified publication checkpoint
         if: steps.verify_release.outcome == 'success'
-        run: python scripts/release_v5_state.py merge
+        run: python scripts/release_current_state.py merge
 
       - name: Advertise verified database digest
         if: steps.verify_release.outcome == 'success'
