@@ -6,6 +6,8 @@ on:
     branches: [main]
     types: [completed]
   workflow_dispatch:
+  schedule:
+    - cron: '23 * * * *'
 
 permissions:
   contents: write
@@ -18,7 +20,7 @@ jobs:
   verify-and-refresh:
     if: >-
       github.repository == 'Murmansk-Seer/seerapi' && github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' ||
       (github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-latest

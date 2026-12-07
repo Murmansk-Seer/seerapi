@@ -1,8 +1,10 @@
 """Fail-closed checks for rebinding a v5 portrait publication."""
 
 import json
+from urllib.error import HTTPError, URLError
 
 import pytest
+import refresh
 from refresh import ROOT, check_aliases, check_baseline, source_revision
 
 
@@ -30,3 +32,24 @@ def test_released_manifest_must_match_reviewed_git_rows(tmp_path):
     path.write_text(json.dumps(manifest))
     with pytest.raises(ValueError, match='reviewed Git rules'):
         check_baseline(tmp_path / 'unused.sqlite', path, 'a' * 40)
+
+
+@pytest.mark.parametrize(
+    ('error', 'expected_attempts'),
+    [
+        (URLError(TimeoutError()), 3),
+        (HTTPError('https://example.test', 404, 'Not found', {}, None), 1),
+    ],
+)
+def test_only_transient_download_errors_retry(monkeypatch, error, expected_attempts):
+    attempts = []
+
+    def fail(*_args, **_kwargs):
+        attempts.append(True)
+        raise error
+
+    monkeypatch.setattr(refresh, 'urlopen', fail)
+    monkeypatch.setattr(refresh, 'sleep', lambda _: None)
+    with pytest.raises(type(error)):
+        refresh.download('https://example.test')
+    assert len(attempts) == expected_attempts

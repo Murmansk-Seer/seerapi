@@ -8,7 +8,8 @@ import json
 from pathlib import Path
 import re
 import sqlite3
-from time import time_ns
+from time import sleep, time_ns
+from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
 from build import LIMIT, ROOT, digest
@@ -27,10 +28,25 @@ REF = re.compile(r'[0-9a-f]{40}')
 
 
 def download(url: str) -> bytes:
-    with urlopen(url, timeout=35) as response:
-        content = response.read(LIMIT + 1)
-    require(len(content) <= LIMIT, f'Oversized official resource: {url}')
-    return content
+    for attempt in range(3):
+        try:
+            with urlopen(url, timeout=25) as response:
+                content = response.read(LIMIT + 1)
+            require(len(content) <= LIMIT, f'Oversized official resource: {url}')
+            return content
+        except HTTPError as error:
+            if attempt == 2 or error.code not in {408, 429, 500, 502, 503, 504}:
+                raise
+        except URLError as error:
+            if attempt == 2 or not isinstance(
+                error.reason, (TimeoutError, ConnectionError)
+            ):
+                raise
+        except (TimeoutError, ConnectionError):
+            if attempt == 2:
+                raise
+        sleep(2**attempt)
+    raise AssertionError('Unreachable download retry state')
 
 
 def package(name: str, version: str) -> bytes:
