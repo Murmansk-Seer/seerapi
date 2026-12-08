@@ -1,7 +1,6 @@
 """Build a mapping-only publication in a new directory from verified inputs."""
 
 import argparse
-import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -9,7 +8,7 @@ import sqlite3
 import sys
 
 from mapping_registry import load_rules
-from verify_mapping_publication import verify
+from verify_mapping_publication import database_sha256, verify
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
 from release_contract import finalize_release_contract
@@ -31,15 +30,23 @@ def build(
     shutil.copyfile(source, database)
     with sqlite3.connect(database) as db:
         db.execute('BEGIN IMMEDIATE')
-        old = dict(
-            db.execute(
-                'SELECT display_id, replacement_sha256 FROM pet_portrait_correction'
+        legacy = db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='pet_portrait_correction'"
+        ).fetchone()
+        if legacy:
+            old = dict(
+                db.execute(
+                    'SELECT display_id, replacement_sha256 FROM pet_portrait_correction'
+                )
             )
-        )
-        if old != {ident: rule.donor_bytes for ident, rule in rules.items()}:
-            raise ValueError('Replacement rules do not cover the verified legacy rows')
-        if not retain_legacy:
-            db.execute('DROP TABLE pet_portrait_correction')
+            if old != {ident: rule.donor_bytes for ident, rule in rules.items()}:
+                raise ValueError(
+                    'Replacement rules do not cover the verified legacy rows'
+                )
+            if not retain_legacy:
+                db.execute('DROP TABLE pet_portrait_correction')
+        elif retain_legacy:
+            raise ValueError('Transition publication requires the verified legacy rows')
         db.execute(
             'CREATE TABLE pet_portrait_mapping('
             'display_id INTEGER PRIMARY KEY, rule_json TEXT NOT NULL)'
@@ -71,7 +78,7 @@ def build(
         'format': 'seer-portrait-mapping-index',
         'version': 1,
         'publication': {
-            'database_sha256': hashlib.sha256(database.read_bytes()).hexdigest(),
+            'database_sha256': database_sha256(database),
             'config_package_version': version,
         },
         'mapping': {

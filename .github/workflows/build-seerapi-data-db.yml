@@ -745,20 +745,6 @@ jobs:
             --mount-repository "${GITHUB_REPOSITORY}" \
             --mount-revision "${{ steps.mount_assets.outputs.revision }}"
 
-      - name: Verify and embed corrected portraits
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CONFIG_SOURCE_COMMIT: ${{ needs.plan.outputs.config_source }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          work="${RUNNER_TEMP}/effective-portraits"
-          mkdir -p "$work"
-          gh release download seerapi-data-latest --repo "$GITHUB_REPOSITORY" --dir "$work" \
-            --pattern portrait-corrections-manifest.json --pattern 'portrait-[0-9]*.png'
-          PYTHONPATH=scripts python patches/portrait-corrections/embed.py seerapi-data.sqlite \
-            "$work/portrait-corrections-manifest.json" "$CONFIG_SOURCE_COMMIT"
-
       - name: Validate final release contract
         id: source_quality
         env:
@@ -969,7 +955,7 @@ jobs:
               summary.write(report)
           PY
 
-      - name: Stage verified portrait mappings alongside legacy assets
+      - name: Stage verified portrait mappings
         shell: bash
         run: |
           set -euo pipefail
@@ -977,21 +963,20 @@ jobs:
           python patches/portrait-mappings/build_mapping_publication.py \
             seerapi-data.sqlite patches/portrait-mappings/candidate.json \
             45cd60f492ffedc58425cd9df44948184dd5fa860a96c1e4c05b45148de45c96 \
-            "$work" --retain-legacy
+            "$work"
           mv "$work/seerapi-data.sqlite" seerapi-data.sqlite
           cp "$work/portrait-mappings.json" "$work/portrait-mapping-index.json" .
 
       - name: Generate SHA256 checksum
         run: sha256sum seerapi-data.sqlite > seerapi-data.sqlite.sha256
 
-      - name: Bind unified correction discovery to the final database
+      - name: Bind pet data supplement discovery to the final database
         shell: bash
         run: |
           set -euo pipefail
           read -r database_sha _ < seerapi-data.sqlite.sha256
-          work="${RUNNER_TEMP}/effective-portraits"
           PYTHONPATH=scripts python patches/portrait-corrections/supplement_index.py \
-            seerapi-data.sqlite "$database_sha" "$work/portrait-corrections-manifest.json" \
+            seerapi-data.sqlite "$database_sha" - \
             patches/portrait-corrections/jiuqing_supplement.json \
             "https://github.com/$GITHUB_REPOSITORY/releases/download/seerapi-data-latest" \
             seer-supplement-index.json
