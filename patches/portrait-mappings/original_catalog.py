@@ -26,10 +26,10 @@ class OriginalCatalog:
         self.assets = dict(assets)
         self.read_bundle = read_bundle
         if not self.assets.keys() <= self.known:
-            raise ValueError("Portrait assets outside the display catalog")
+            raise ValueError('Portrait assets outside the display catalog')
         for ident, asset in self.assets.items():
-            if asset.key != f"Assets/Art/Ui/assets/pet/body/{ident}.png":
-                raise ValueError("Portrait asset key does not match its display ID")
+            if asset.key != f'Assets/Art/Ui/assets/pet/body/{ident}.png':
+                raise ValueError('Portrait asset key does not match its display ID')
             hex_digest(asset.bundle_hash, 32)
             for fingerprint in asset.model_hashes:
                 hex_digest(fingerprint, 32)

@@ -1,4 +1,5 @@
 """Host-independent candidate; all asset discovery is supplied by trusted adapters."""
+
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from hashlib import sha256
@@ -65,8 +66,12 @@ def response(status: int, body: bytes = b'', state: str | None = None) -> Respon
 
 
 class Resolver:
-    def __init__(self, loader: Loader, rules: Mapping[int, Rule],
-                 review: Callable[[int, str], None]):
+    def __init__(
+        self,
+        loader: Loader,
+        rules: Mapping[int, Rule],
+        review: Callable[[int, str], None],
+    ):
         self.loader, self.rules, self.review = loader, dict(rules), review
 
     def flag(self, ident: int, reason: str) -> None:
@@ -97,9 +102,11 @@ class Resolver:
                 return response(200, origin.png, 'official-correct')
             self.flag(ident, 'model-mismatch')
             return response(200, origin.png, 'uncorrected')
-        if (pixels != rule.original_pixels or
-                origin.portrait_bundle_hash != rule.original_bundle or
-                origin.model_bundle_hashes != rule.model_hashes):
+        if (
+            pixels != rule.original_pixels
+            or origin.portrait_bundle_hash != rule.original_bundle
+            or origin.model_bundle_hashes != rule.model_hashes
+        ):
             self.flag(ident, 'origin-evidence-mismatch')
             return response(200, origin.png, 'uncorrected')
         try:

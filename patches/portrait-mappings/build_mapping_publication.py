@@ -1,4 +1,5 @@
 """Build a mapping-only publication in a new directory from verified inputs."""
+
 import argparse
 import hashlib
 import json
@@ -10,37 +11,46 @@ import sys
 from mapping_registry import load_rules
 from verify_mapping_publication import verify
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
 from release_contract import finalize_release_contract
 
 
-def build(source: Path, mapping: Path, expected_digest: str, output: Path, *, retain_legacy: bool = False) -> None:
+def build(
+    source: Path,
+    mapping: Path,
+    expected_digest: str,
+    output: Path,
+    *,
+    retain_legacy: bool = False,
+) -> None:
     payload = mapping.read_bytes()
     rules = load_rules(payload, expected_digest)
-    rows = json.loads(payload)["rows"]
+    rows = json.loads(payload)['rows']
     output.mkdir()
-    database = output / "seerapi-data.sqlite"
+    database = output / 'seerapi-data.sqlite'
     shutil.copyfile(source, database)
     with sqlite3.connect(database) as db:
-        db.execute("BEGIN IMMEDIATE")
-        old = dict(db.execute(
-            "SELECT display_id, replacement_sha256 FROM pet_portrait_correction"
-        ))
+        db.execute('BEGIN IMMEDIATE')
+        old = dict(
+            db.execute(
+                'SELECT display_id, replacement_sha256 FROM pet_portrait_correction'
+            )
+        )
         if old != {ident: rule.donor_bytes for ident, rule in rules.items()}:
-            raise ValueError("Replacement rules do not cover the verified legacy rows")
+            raise ValueError('Replacement rules do not cover the verified legacy rows')
         if not retain_legacy:
-            db.execute("DROP TABLE pet_portrait_correction")
+            db.execute('DROP TABLE pet_portrait_correction')
         db.execute(
-            "CREATE TABLE pet_portrait_mapping("
-            "display_id INTEGER PRIMARY KEY, rule_json TEXT NOT NULL)"
+            'CREATE TABLE pet_portrait_mapping('
+            'display_id INTEGER PRIMARY KEY, rule_json TEXT NOT NULL)'
         )
         db.executemany(
-            "INSERT INTO pet_portrait_mapping VALUES (?, ?)",
-            [(row["display_id"], json.dumps(row, sort_keys=True)) for row in rows],
+            'INSERT INTO pet_portrait_mapping VALUES (?, ?)',
+            [(row['display_id'], json.dumps(row, sort_keys=True)) for row in rows],
         )
         if not retain_legacy:
             db.execute(
-                "DELETE FROM seerapi_metadata WHERE key IN "
+                'DELETE FROM seerapi_metadata WHERE key IN '
                 "('portrait_correction_revision', 'portrait_correction_manifest_sha256')"
             )
         db.execute(
@@ -51,38 +61,44 @@ def build(source: Path, mapping: Path, expected_digest: str, output: Path, *, re
             "SELECT value FROM seerapi_metadata WHERE key='config_package_version'"
         ).fetchone()[0]
         db.commit()
-        db.execute("VACUUM")
-        if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
-            raise ValueError("Candidate database failed integrity check")
-        if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
-            raise ValueError("Candidate database failed foreign key check")
+        db.execute('VACUUM')
+        if db.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
+            raise ValueError('Candidate database failed integrity check')
+        if db.execute('PRAGMA foreign_key_check').fetchone() is not None:
+            raise ValueError('Candidate database failed foreign key check')
     finalize_release_contract(database)
     index = {
-        "format": "seer-portrait-mapping-index",
-        "version": 1,
-        "publication": {
-            "database_sha256": hashlib.sha256(database.read_bytes()).hexdigest(),
-            "config_package_version": version,
+        'format': 'seer-portrait-mapping-index',
+        'version': 1,
+        'publication': {
+            'database_sha256': hashlib.sha256(database.read_bytes()).hexdigest(),
+            'config_package_version': version,
         },
-        "mapping": {
-            "asset": "portrait-mappings.json",
-            "sha256": expected_digest,
-            "row_count": len(rows),
+        'mapping': {
+            'asset': 'portrait-mappings.json',
+            'sha256': expected_digest,
+            'row_count': len(rows),
         },
     }
-    (output / "portrait-mappings.json").write_bytes(payload)
-    (output / "portrait-mapping-index.json").write_bytes(
-        (json.dumps(index, indent=2) + "\n").encode("ascii")
+    (output / 'portrait-mappings.json').write_bytes(payload)
+    (output / 'portrait-mapping-index.json').write_bytes(
+        (json.dumps(index, indent=2) + '\n').encode('ascii')
     )
     verify(database, output)
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("source", type=Path)
-    parser.add_argument("mapping", type=Path)
-    parser.add_argument("expected_digest")
-    parser.add_argument("output", type=Path)
-    parser.add_argument("--retain-legacy", action="store_true")
+    parser.add_argument('source', type=Path)
+    parser.add_argument('mapping', type=Path)
+    parser.add_argument('expected_digest')
+    parser.add_argument('output', type=Path)
+    parser.add_argument('--retain-legacy', action='store_true')
     args = parser.parse_args()
-    build(args.source, args.mapping, args.expected_digest, args.output, retain_legacy=args.retain_legacy)
+    build(
+        args.source,
+        args.mapping,
+        args.expected_digest,
+        args.output,
+        retain_legacy=args.retain_legacy,
+    )

@@ -38,10 +38,18 @@ class EndpointTests(unittest.TestCase):
         self.raw = png('red')
         self.donor = png('blue')
         self.loader = Loader(Original(self.raw, 'bundle', ('model',)), self.donor)
-        self.rule = Rule('source:2', fingerprints(self.raw)[1], 'bundle', ('model',),
-                         fingerprints(self.donor)[1], fingerprints(self.donor)[0])
+        self.rule = Rule(
+            'source:2',
+            fingerprints(self.raw)[1],
+            'bundle',
+            ('model',),
+            fingerprints(self.donor)[1],
+            fingerprints(self.donor)[0],
+        )
         self.events = []
-        self.resolver = Resolver(self.loader, {1: self.rule}, lambda *x: self.events.append(x))
+        self.resolver = Resolver(
+            self.loader, {1: self.rule}, lambda *x: self.events.append(x)
+        )
 
     def get(self, path='/v1/portraits/1.png', query=''):
         return handle('GET', path, query, self.resolver)
@@ -58,15 +66,20 @@ class EndpointTests(unittest.TestCase):
         assert fingerprints(other)[0] != fingerprints(self.donor)[0]
         self.loader.donor = other
         result = self.get()
-        assert (result.body, result.headers['X-Seer-Portrait-Status']) == (self.raw, 'uncorrected')
+        assert (result.body, result.headers['X-Seer-Portrait-Status']) == (
+            self.raw,
+            'uncorrected',
+        )
         assert self.events[-1][1] == 'donor-evidence-mismatch'
 
     def test_source_pixel_equivalence_and_evidence_gates(self):
         self.loader.source = Original(png('red', True), 'bundle', ('model',))
         assert self.get().headers['X-Seer-Portrait-Status'] == 'corrected'
-        for source in (Original(self.raw, 'changed', ('model',)),
-                       Original(self.raw, 'bundle', ('changed',)),
-                       Original(png('green'), 'bundle', ('model',))):
+        for source in (
+            Original(self.raw, 'changed', ('model',)),
+            Original(self.raw, 'bundle', ('changed',)),
+            Original(png('green'), 'bundle', ('model',)),
+        ):
             self.loader.source = source
             assert self.get().headers['X-Seer-Portrait-Status'] == 'uncorrected'
 
@@ -77,7 +90,10 @@ class EndpointTests(unittest.TestCase):
         assert self.get().headers['X-Seer-Portrait-Status'] == 'uncorrected'
 
     def test_failure_and_absence_are_no_store(self):
-        for path, status in [('/v1/portraits/404.png', 404), ('/v1/portraits/503.png', 503)]:
+        for path, status in [
+            ('/v1/portraits/404.png', 404),
+            ('/v1/portraits/503.png', 503),
+        ]:
             result = self.get(path)
             assert result.status == status
             assert result.headers['Cache-Control'] == 'no-store'
@@ -87,9 +103,16 @@ class EndpointTests(unittest.TestCase):
         assert result.headers['Cache-Control'] == 'no-store'
 
     def test_unmapped_and_invalid_requests(self):
-        assert self.get('/v1/portraits/2.png').headers['X-Seer-Portrait-Status'] == 'original'
-        for path, query in [('/v1/portraits/01.png', ''), ('/v1/portraits/1.png', 'url=https://x'),
-                            ('/v1/portraits/%31.png', ''), ('/v1/portraits/../1.png', '')]:
+        assert (
+            self.get('/v1/portraits/2.png').headers['X-Seer-Portrait-Status']
+            == 'original'
+        )
+        for path, query in [
+            ('/v1/portraits/01.png', ''),
+            ('/v1/portraits/1.png', 'url=https://x'),
+            ('/v1/portraits/%31.png', ''),
+            ('/v1/portraits/../1.png', ''),
+        ]:
             assert self.get(path, query).status == 400
         assert handle('POST', '/v1/portraits/1.png', '', self.resolver).status == 405
 
