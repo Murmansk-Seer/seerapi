@@ -14,10 +14,9 @@ INDEX_NAME = 'seer-supplement-index.json'
 
 
 def build_index(
-    database: Path, sha256: str, manifest: Path, supplement: Path, base_url: str
+    database: Path, sha256: str, manifest: Path | None, supplement: Path, base_url: str
 ) -> bytes:
     version = database_version(database, sha256)
-    revision, manifest_digest = manifest_identity(manifest)
     require(supplement.stat().st_size <= LIMIT, 'Oversized pet supplement')
     raw = supplement.read_bytes()
     data = json.loads(raw)
@@ -78,15 +77,12 @@ def build_index(
             ),
             'Supplement skill links do not match the current catalog',
         )
-        portraits = db.execute(
-            'SELECT display_id, replacement_sha256 FROM pet_portrait_correction'
-        ).fetchall()
-    corrections = json.loads(manifest.read_bytes())['corrections']
-    require(
-        dict(portraits)
-        == {row['id']: row['replacement']['sha256'] for row in corrections},
-        'Published portrait manifest does not match the embedded current portraits',
-    )
+        if manifest is not None:
+            portraits = dict(
+                db.execute(
+                    'SELECT display_id, replacement_sha256 FROM pet_portrait_correction'
+                )
+            )
     base_url = base_url.rstrip('/')
     items = [
         {
@@ -95,8 +91,17 @@ def build_index(
             'revision': 'v1',
             'url': f'{base_url}/{supplement.name}',
             'sha256': digest(raw),
-        },
-        *(
+        }
+    ]
+    if manifest is not None:
+        revision, manifest_digest = manifest_identity(manifest)
+        corrections = json.loads(manifest.read_bytes())['corrections']
+        require(
+            portraits
+            == {row['id']: row['replacement']['sha256'] for row in corrections},
+            'Published portrait manifest does not match the embedded current portraits',
+        )
+        items.extend(
             {
                 'pet_id': row['id'],
                 'kind': 'portrait',
@@ -106,8 +111,7 @@ def build_index(
                 'sha256': manifest_digest,
             }
             for row in corrections
-        ),
-    ]
+        )
     return (
         json.dumps(
             {
@@ -129,14 +133,18 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('database', type=Path)
     parser.add_argument('sha256')
-    parser.add_argument('manifest', type=Path)
+    parser.add_argument('manifest', help='Legacy manifest path, or - for pet data only')
     parser.add_argument('supplement', type=Path)
     parser.add_argument('base_url')
     parser.add_argument('output', type=Path)
     args = parser.parse_args()
     args.output.write_bytes(
         build_index(
-            args.database, args.sha256, args.manifest, args.supplement, args.base_url
+            args.database,
+            args.sha256,
+            None if args.manifest == '-' else Path(args.manifest),
+            args.supplement,
+            args.base_url,
         )
     )
 
