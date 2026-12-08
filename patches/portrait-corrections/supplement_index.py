@@ -26,6 +26,7 @@ def build_index(
     )
     pet = data['pet']
     pet_id = pet['id']
+    portraits: dict[int, str] = {}
     with sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True) as db:
         require(
             db.execute(
