@@ -15,18 +15,20 @@ def png(color, metadata=False):
 
 
 class Loader:
-    def __init__(self, original, donor):
-        self.source, self.donor, self.calls = original, donor, []
+    def __init__(self, original: Original, donor: bytes | None):
+        self.source = original
+        self.donor = donor
+        self.calls: list[tuple[str, int | str]] = []
 
-    def original(self, ident):
-        self.calls.append(('original', ident))
-        if ident == 404:
+    def original(self, display_id: int) -> Original:
+        self.calls.append(('original', display_id))
+        if display_id == 404:
             raise Absent()
-        if ident == 503:
+        if display_id == 503:
             raise OSError()
         return self.source
 
-    def donor_original(self, key):
+    def donor_original(self, key: str) -> bytes:
         self.calls.append(('donor_original', key))
         if self.donor is None:
             raise OSError()
