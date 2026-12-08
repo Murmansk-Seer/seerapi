@@ -23,3 +23,16 @@ that supplies the raw URI. It checks the three official package versions every
 five minutes by default and rebuilds the resolver together when they change.
 A failed refresh returns 503 until the next successful check. Deploy each
 verified Release directory as an immutable generation.
+
+For Gunicorn, place the Release's database, verified checksum marker, mapping
+index and mapping together in that directory. Set
+`SEER_PORTRAIT_PUBLICATION` to its absolute path. From the repository root:
+
+```sh
+uv run --with gunicorn gunicorn --pythonpath patches/portrait-mappings \
+  --bind 127.0.0.1:8080 --workers 2 --threads 4 --timeout 120 \
+  'portrait_service:from_environment()'
+```
+
+Route only `/v1/portraits/` from the public proxy and forward the unmodified
+request target. Each worker refreshes the official catalogs independently.
