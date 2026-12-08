@@ -7,6 +7,14 @@ from pathlib import Path
 import sqlite3
 
 
+def database_sha256(database: Path) -> str:
+    digest = hashlib.sha256()
+    with database.open('rb') as stream:
+        while block := stream.read(1024 * 1024):
+            digest.update(block)
+    return digest.hexdigest()
+
+
 def verify(database: Path, directory: Path) -> None:
     def sha(data: bytes) -> str:
         return hashlib.sha256(data).hexdigest()
@@ -24,7 +32,7 @@ def verify(database: Path, directory: Path) -> None:
         or len(rules) != len(manifest['rows'])
         or mapping['row_count'] != len(rules)
         or mapping['sha256'] != sha(payload)
-        or publication['database_sha256'] != sha(database.read_bytes())
+        or publication['database_sha256'] != database_sha256(database)
     ):
         raise ValueError('Portrait mapping publication assets do not match')
     with sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True) as db:
