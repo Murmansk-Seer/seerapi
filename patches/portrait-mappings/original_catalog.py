@@ -13,6 +13,7 @@ class Asset:
     key: str
     bundle_hash: str
     model_hashes: tuple[str, ...]
+    placement_matches: bool = True
 
 
 class OriginalCatalog:
@@ -45,4 +46,5 @@ class OriginalCatalog:
             ),
             asset.bundle_hash,
             asset.model_hashes,
+            asset.placement_matches,
         )

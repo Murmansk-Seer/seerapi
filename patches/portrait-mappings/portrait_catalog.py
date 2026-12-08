@@ -14,6 +14,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
 from config_package_sources import parse_package_manifest
 
 BODY = re.compile(r'Assets/Art/Ui/assets/pet/body/([1-9][0-9]{0,9})\.png')
+PLACEMENT_REFERENCE_VERSION = '20261204160735'
+PLACEMENT_BUNDLES = {
+    'Assets/Game/UI/petBag/mainPanel/MainPanelMiddlePart.prefab': '9cb2e19b155f60e721a35b6e2a5b52e0',
+    'Assets/Game/Configs/clientCustom/PetAnimTransformConfig.asset': '4c3605ac8bf18d0c46840a4bd8a51dfb',
+}
 
 
 def build_catalog(
@@ -34,6 +39,13 @@ def build_catalog(
             if 0 < ident < 10**10
         }
     document = json.loads((publication / 'portrait-mappings.json').read_bytes())
+    default = parse_package_manifest(default_manifest, include_dependencies=True)
+    placement_matches = document['reference_manifests'][
+        'DefaultPackage'
+    ] == PLACEMENT_REFERENCE_VERSION and all(
+        (bundle := default.assets.get(path)) is not None and bundle.file_hash == digest
+        for path, digest in PLACEMENT_BUNDLES.items()
+    )
     models = parse_package_manifest(model_manifest, include_dependencies=True)
     wanted: dict[int, tuple[str, ...]] = {}
     for row in document['rows']:
@@ -46,9 +58,8 @@ def build_catalog(
         hashes = tuple(models.bundles[index].file_hash for index in indices)
         if len(hashes) == len(model['hashes']) and set(hashes) == set(model['hashes']):
             wanted[ident] = tuple(model['hashes'])
-    default = parse_package_manifest(default_manifest, include_dependencies=True)
     assets = {
-        ident: Asset(key, bundle.file_hash, wanted.get(ident, ()))
+        ident: Asset(key, bundle.file_hash, wanted.get(ident, ()), placement_matches)
         for key, bundle in default.assets.items()
         if (match := BODY.fullmatch(key)) is not None and (ident := int(match[1])) > 0
     }

@@ -91,6 +91,17 @@ class EndpointTests(unittest.TestCase):
         self.loader.source = Original(self.donor, 'new-bundle', ('new-model',))
         assert self.get().headers['X-Seer-Portrait-Status'] == 'uncorrected'
 
+    def test_changed_placement_falls_back_without_reading_donor(self):
+        for png_bytes in (self.raw, self.donor):
+            self.loader.calls.clear()
+            self.loader.source = Original(png_bytes, 'bundle', ('model',), False)
+            result = self.get()
+            assert result.body == png_bytes
+            assert result.headers['X-Seer-Portrait-Status'] == 'uncorrected'
+            assert result.headers['Cache-Control'] == 'no-store'
+            assert self.events[-1][1] == 'placement-evidence-mismatch'
+            assert self.loader.calls == [('original', 1)]
+
     def test_failure_and_absence_are_no_store(self):
         for path, status in [
             ('/v1/portraits/404.png', 404),
