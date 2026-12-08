@@ -3,3 +3,5 @@
 从 F 盘原始 Unity bundle 按资源键解码，不读取旧补丁 PNG。31 个目标键和 24 个 Unity 供体键均能定位并解码。原样 UnityPy 输出只有 2 个目标像素指纹匹配，24 个供体中只有 2 个同时匹配 PNG 字节和像素指纹。该结果只能证明资源键存在和少量样本等价，不能作为其余规则的上线证据。下一步需找回旧审计的精确提取流程，核对原图导出、像素预处理及版本绑定。此复验不改变原先冻结的期望指纹。
 
 已找回原始审计目录（配置图工程 build/static-portrait-features/portrait-pair-history-review）。用冻结的旧构建脚本校验审计输入并重建，全部 31 条输出字节与正式 Release / SQLite 冻结摘要完全一致，见 historical-audit-replay-proof.json。单独使用当前 UnityPy 环境直接解码缓存 bundle 仍只有 2 条 Unity 供体等价。历史审计回放与新运行时解码需分别验收。
+
+独立逐像素对照：18 条尺寸不同，9 条同尺寸且 alpha 和可见 RGB 一致，另 4 条同尺寸但可见像素不同。对 Sprite 裁切四边逐一试验 floor/ceil/round 后，只有 9 条达到可见像素一致，其中 2 条完整 RGBA 一致。不能以裁切取整或忽略透明 RGB 解释其余差异，也不应修改验收指纹来放行。
