@@ -5,3 +5,5 @@
 已找回原始审计目录（配置图工程 build/static-portrait-features/portrait-pair-history-review）。用冻结的旧构建脚本校验审计输入并重建，全部 31 条输出字节与正式 Release / SQLite 冻结摘要完全一致，见 historical-audit-replay-proof.json。单独使用当前 UnityPy 环境直接解码缓存 bundle 仍只有 2 条 Unity 供体等价。历史审计回放与新运行时解码需分别验收。
 
 独立逐像素对照：18 条尺寸不同，9 条同尺寸且 alpha 和可见 RGB 一致，另 4 条同尺寸但可见像素不同。对 Sprite 裁切四边逐一试验 floor/ceil/round 后，只有 9 条达到可见像素一致，其中 2 条完整 RGBA 一致。不能以裁切取整或忽略透明 RGB 解释其余差异，也不应修改验收指纹来放行。
+
+已定位差异：旧导出读取 Sprite 所引用的底层整张纹理，UnityPy 的 Sprite.image 会裁切。读取 m_RD.texture.read().image 后，先核对缓存 bundle 的 MD5，再核对输出。31 个目标像素 SHA-256 全匹配，24 个 Unity 供体的 PNG 文件和像素 SHA-256 全匹配。此项证明冻结原始 bundle 可等价回放，尚未证明当前公网 Unity 供体可用。生产加载器与配置图应按底层纹理提取契约实现。
