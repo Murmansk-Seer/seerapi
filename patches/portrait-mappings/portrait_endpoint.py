@@ -1,9 +1,10 @@
 """Host-independent candidate; all asset discovery is supplied by trusted adapters."""
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from hashlib import sha256
 from io import BytesIO
 import re
-from typing import Callable, Mapping, Protocol
+from typing import Protocol
 
 from PIL import Image
 

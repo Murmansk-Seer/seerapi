@@ -8,7 +8,7 @@ from portrait_endpoint import Rule
 
 
 def hex_digest(value: str, length: int) -> str:
-    if not isinstance(value, str) or not re.fullmatch("[a-f0-9]{%d}" % length, value):
+    if not isinstance(value, str) or not re.fullmatch(rf"[a-f0-9]{{{length}}}", value):
         raise ValueError("Invalid portrait fingerprint")
     return value
 

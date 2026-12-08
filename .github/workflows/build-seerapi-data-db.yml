@@ -26,6 +26,7 @@ on:
       - "scripts/release_*.py"
       - "packages/**"
       - "patches/portrait-corrections/**"
+      - "patches/portrait-mappings/**"
       - "pyproject.toml"
       - "uv.lock"
       - "scripts/check_api_data_publication.py"
@@ -968,6 +969,18 @@ jobs:
               summary.write(report)
           PY
 
+      - name: Stage verified portrait mappings alongside legacy assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="${RUNNER_TEMP}/portrait-mapping-publication"
+          python patches/portrait-mappings/build_mapping_publication.py \
+            seerapi-data.sqlite patches/portrait-mappings/candidate.json \
+            45cd60f492ffedc58425cd9df44948184dd5fa860a96c1e4c05b45148de45c96 \
+            "$work" --retain-legacy
+          mv "$work/seerapi-data.sqlite" seerapi-data.sqlite
+          cp "$work/portrait-mappings.json" "$work/portrait-mapping-index.json" .
+
       - name: Generate SHA256 checksum
         run: sha256sum seerapi-data.sqlite > seerapi-data.sqlite.sha256
 
@@ -1012,6 +1025,8 @@ jobs:
             seerapi-data.sqlite
             seerapi-data.sqlite.sha256
             seer-supplement-index.json
+            portrait-mapping-index.json
+            portrait-mappings.json
             patches/portrait-corrections/jiuqing_supplement.json
             effect-icon-render-report.md
 
@@ -1026,7 +1041,12 @@ jobs:
           gh release download seerapi-data-latest --repo "$GITHUB_REPOSITORY" \
             --pattern 'seerapi-data.sqlite*' --dir "$directory" --clobber
           gh release download seerapi-data-latest --repo "$GITHUB_REPOSITORY" --dir "$directory" \
-            --pattern seer-supplement-index.json --pattern jiuqing_supplement.json
+            --pattern seer-supplement-index.json --pattern jiuqing_supplement.json \
+            --pattern portrait-mapping-index.json --pattern portrait-mappings.json
+          python patches/portrait-mappings/verify_mapping_publication.py \
+            "$directory/seerapi-data.sqlite" "$directory"
+          cmp portrait-mapping-index.json "$directory/portrait-mapping-index.json"
+          cmp portrait-mappings.json "$directory/portrait-mappings.json"
           cmp seer-supplement-index.json "$directory/seer-supplement-index.json"
           cmp patches/portrait-corrections/jiuqing_supplement.json "$directory/jiuqing_supplement.json"
           cmp seerapi-data.sqlite.sha256 "$directory/seerapi-data.sqlite.sha256"

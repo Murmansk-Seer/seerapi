@@ -1,7 +1,7 @@
 """Select raw original portraits from a validated official asset catalog."""
 
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Callable, Mapping
 
 from mapping_registry import hex_digest
 from portrait_endpoint import Absent, Original, Unavailable
