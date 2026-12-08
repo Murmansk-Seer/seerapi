@@ -1,6 +1,7 @@
 """Verify the mapping publication index against the database and manifest."""
 
 import argparse
+from contextlib import closing
 import hashlib
 import json
 from pathlib import Path
@@ -35,7 +36,7 @@ def verify(database: Path, directory: Path) -> None:
         or publication['database_sha256'] != database_sha256(database)
     ):
         raise ValueError('Portrait mapping publication assets do not match')
-    with sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True) as db:
+    with closing(sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True)) as db:
         meta = dict(db.execute('SELECT key, value FROM seerapi_metadata'))
         stored = {
             ident: json.loads(rule)
