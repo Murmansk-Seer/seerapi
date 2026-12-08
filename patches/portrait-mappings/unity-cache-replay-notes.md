@@ -9,3 +9,5 @@
 已定位差异：旧导出读取 Sprite 所引用的底层整张纹理，UnityPy 的 Sprite.image 会裁切。读取 m_RD.texture.read().image 后，先核对缓存 bundle 的 MD5，再核对输出。31 个目标像素 SHA-256 全匹配，24 个 Unity 供体的 PNG 文件和像素 SHA-256 全匹配。此项证明冻结原始 bundle 可等价回放，尚未证明当前公网 Unity 供体可用。生产加载器与配置图应按底层纹理提取契约实现。
 
 官方公网回读：从 newseer.61.com 的 DefaultPackage 下载了冻结规则所需的全部 16 个原始 bundle，逐文件 MD5 匹配。用新版纹理模块处理下载内容，31 个目标像素以及 24 个 Unity 供体 PNG 和像素摘要均匹配。该结果验证冻结供体目前可下载，不表示当前官方清单仍适用每条冻结规则。
+
+核对公网现行清单：DefaultPackage 20261207150635 的 31 个目标包哈希全部与冻结规则一致；PetAnimPackage 20261203212642 的 31 个目标 prefab 资源及依赖哈希集合全部一致。证据保留原清单 SHA-256。裸 .version 请求曾读到较旧版本，采用带查询参数的新鲜 PackageManifest_*.version 响应，再读取带版本的清单。
