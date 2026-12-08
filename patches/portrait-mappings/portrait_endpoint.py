@@ -23,6 +23,7 @@ class Original:
     png: bytes
     portrait_bundle_hash: str
     model_bundle_hashes: tuple[str, ...]
+    placement_matches: bool = True
 
 
 @dataclass(frozen=True)
@@ -96,6 +97,9 @@ class Resolver:
         rule = self.rules.get(ident)
         if rule is None:
             return response(200, origin.png, 'original')
+        if not origin.placement_matches:
+            self.flag(ident, 'placement-evidence-mismatch')
+            return response(200, origin.png, 'uncorrected')
         if pixels == rule.donor_pixels:
             # A correct official portrait still needs the current model evidence.
             if origin.model_bundle_hashes == rule.model_hashes:
