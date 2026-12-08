@@ -17,5 +17,9 @@ curl -i http://127.0.0.1:8080/v1/portraits/823.png
 ```
 
 The preview uses the Python standard-library server and fetches raw bundles
-from their official origins. A deployment uses the application factory with
-its own WSGI host and validated input refresh.
+from their official origins. A deployment can mount
+`portrait_live.LivePortraitApplication(publication, review)` on a WSGI host
+that supplies the raw URI. It checks the three official package versions every
+five minutes by default and rebuilds the resolver together when they change.
+A failed refresh returns 503 until the next successful check. Deploy each
+verified Release directory as an immutable generation.
