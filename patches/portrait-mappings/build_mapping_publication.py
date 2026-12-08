@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 from release_contract import finalize_release_contract
 
 
-def build(source: Path, mapping: Path, expected_digest: str, output: Path) -> None:
+def build(source: Path, mapping: Path, expected_digest: str, output: Path, *, retain_legacy: bool = False) -> None:
     payload = mapping.read_bytes()
     rules = load_rules(payload, expected_digest)
     rows = json.loads(payload)["rows"]
@@ -28,7 +28,8 @@ def build(source: Path, mapping: Path, expected_digest: str, output: Path) -> No
         ))
         if old != {ident: rule.donor_bytes for ident, rule in rules.items()}:
             raise ValueError("Replacement rules do not cover the verified legacy rows")
-        db.execute("DROP TABLE pet_portrait_correction")
+        if not retain_legacy:
+            db.execute("DROP TABLE pet_portrait_correction")
         db.execute(
             "CREATE TABLE pet_portrait_mapping("
             "display_id INTEGER PRIMARY KEY, rule_json TEXT NOT NULL)"
@@ -37,10 +38,11 @@ def build(source: Path, mapping: Path, expected_digest: str, output: Path) -> No
             "INSERT INTO pet_portrait_mapping VALUES (?, ?)",
             [(row["display_id"], json.dumps(row, sort_keys=True)) for row in rows],
         )
-        db.execute(
-            "DELETE FROM seerapi_metadata WHERE key IN "
-            "('portrait_correction_revision', 'portrait_correction_manifest_sha256')"
-        )
+        if not retain_legacy:
+            db.execute(
+                "DELETE FROM seerapi_metadata WHERE key IN "
+                "('portrait_correction_revision', 'portrait_correction_manifest_sha256')"
+            )
         db.execute(
             "INSERT INTO seerapi_metadata VALUES ('portrait_mapping_sha256', ?)",
             (expected_digest,),
@@ -81,5 +83,6 @@ if __name__ == "__main__":
     parser.add_argument("mapping", type=Path)
     parser.add_argument("expected_digest")
     parser.add_argument("output", type=Path)
+    parser.add_argument("--retain-legacy", action="store_true")
     args = parser.parse_args()
-    build(args.source, args.mapping, args.expected_digest, args.output)
+    build(args.source, args.mapping, args.expected_digest, args.output, retain_legacy=args.retain_legacy)
