@@ -962,7 +962,7 @@ jobs:
           work="${RUNNER_TEMP}/portrait-mapping-publication"
           python patches/portrait-mappings/build_mapping_publication.py \
             seerapi-data.sqlite patches/portrait-mappings/candidate.json \
-            45cd60f492ffedc58425cd9df44948184dd5fa860a96c1e4c05b45148de45c96 \
+            bf2c33bdc5dab4b5359c70a6cdd42eeef14824d9687ec5f8beb412bd9d7096a7 \
             "$work"
           mv "$work/seerapi-data.sqlite" seerapi-data.sqlite
           cp "$work/portrait-mappings.json" "$work/portrait-mapping-index.json" .
