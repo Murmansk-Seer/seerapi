@@ -94,10 +94,8 @@ class PortraitSnapshot:
             raise PortraitSnapshotError(
                 'manifest must contain snapshot and source objects'
             )
-        if not isinstance(raw_entries, Mapping) or not raw_entries:
-            raise PortraitSnapshotError(
-                'manifest must contain a non-empty entries object'
-            )
+        if not isinstance(raw_entries, Mapping):
+            raise PortraitSnapshotError('manifest must contain an entries object')
         repository = str(snapshot.get('repository', ''))
         declared_revision = str(snapshot.get('revision') or '')
         declared_ref = str(snapshot.get('ref') or '')

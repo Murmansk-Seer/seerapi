@@ -787,9 +787,9 @@ jobs:
           base = payload.get("source", {}).get("base_revision")
           if not isinstance(base, str) or len(base) != 40 or base == revision:
               raise SystemExit("corrected portrait snapshot has an invalid base revision")
-          entries = payload.get("entries") or {}
-          if not entries:
-              raise SystemExit("corrected portrait snapshot has no entries")
+          entries = payload.get("entries")
+          if not isinstance(entries, dict):
+              raise SystemExit("corrected portrait snapshot has no entries object")
           Path(target).write_text(
               json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
               encoding="utf-8",
@@ -1142,8 +1142,8 @@ jobs:
               raise SystemExit("published portrait-assets.json is not pinned to an immutable revision")
           if payload.get("format") != "seer-portrait-assets/1":
               raise SystemExit("published portrait-assets.json has an unknown format")
-          if not payload.get("entries"):
-              raise SystemExit("published portrait-assets.json has no entries")
+          if not isinstance(payload.get("entries"), dict):
+              raise SystemExit("published portrait-assets.json has no entries object")
           Path(sys.argv[1] + ".revision").write_text(f"{revision}\n{ref}\n", encoding="utf-8")
           PY
           mapfile -t portrait_snapshot_ref < "$directory/portrait-assets.json.revision"

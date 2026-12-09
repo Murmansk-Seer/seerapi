@@ -174,7 +174,7 @@ def test_manifest_without_revision_requires_stamping() -> None:
     ('mutation', 'match'),
     [
         (lambda payload: payload.update(format='other'), 'unexpected manifest format'),
-        (lambda payload: payload.update(entries={}), 'non-empty entries'),
+        (lambda payload: payload.update(entries=[]), 'entries object'),
         (
             lambda payload: payload.update(
                 snapshot={
@@ -279,6 +279,28 @@ def test_apply_rejects_database_from_another_base(tmp_path: Path) -> None:
 
     with pytest.raises(applier.PortraitSnapshotError, match='base revision'):
         applier.apply_snapshot(connection, snapshot, release_revision='20261207161641')
+
+
+def test_empty_snapshot_preserves_original_asset_identity(tmp_path: Path) -> None:
+    connection = _database(tmp_path)
+    payload = _manifest_payload()
+    payload['entries'] = {}
+    snapshot = applier.PortraitSnapshot.from_payload(payload)
+    query = (
+        'SELECT sha256, source FROM render_asset_manifest '
+        "WHERE asset_kind = 'pet_body' AND asset_key = '1289'"
+    )
+    original_sha, original_source = connection.execute(query).fetchone()
+
+    result = applier.apply_snapshot(
+        connection, snapshot, release_revision='20261207161641'
+    )
+
+    assert result.corrected_rows == result.inserted_rows == 0
+    assert connection.execute(query).fetchone() == (
+        original_sha,
+        original_source.replace(BASE, REVISION, 1),
+    )
 
 
 def test_apply_rejects_source_path_that_does_not_match_manifest(tmp_path: Path) -> None:
