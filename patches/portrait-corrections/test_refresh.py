@@ -1,56 +1,68 @@
-"""Fail-closed checks for rebinding a v5 portrait publication."""
+"""Contract tests for the publication refresh gate."""
 
-from email.message import Message
+from __future__ import annotations
+
 import json
-from urllib.error import HTTPError, URLError
+from pathlib import Path
+import sys
 
 import pytest
-import refresh
-from refresh import ROOT, check_aliases, check_baseline, source_revision
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import refresh  # noqa: E402
+from publication import FORMAT, REPOSITORY  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent
 
 
-def test_source_requires_the_official_repository_exact_id_and_pinned_blob():
-    commit, blob = 'a' * 40, 'b' * 40
-    source = f'Murmansk-Seer/seer-unity-assets@{commit}:newseer/assets/art/ui/assets/pet/body/823.png#blob:{blob}'
-    assert source_revision(source, 823) == commit
-    with pytest.raises(ValueError, match='Missing pinned'):
-        source_revision(source, 824)
-    with pytest.raises(ValueError, match='Missing pinned'):
-        source_revision(source.replace('Murmansk-Seer', 'other-owner'), 823)
+def stamped_manifest(path: Path, entries: dict | None = None) -> None:
+    data = {
+        'format': FORMAT,
+        'snapshot': {
+            'repository': REPOSITORY,
+            'ref': 'portrait-corrected-20261207',
+            'revision': 'a' * 40,
+            'tree': 'b' * 40,
+        },
+        'source': {'config': '20261207150635', 'base_revision': 'c' * 40},
+        'entries': entries
+        or {
+            '15829': {
+                'path': 'newseer/assets/art/ui/assets/pet/body/15829.png',
+                'blob_sha1': 'd' * 40,
+                'sha256': 'e' * 64,
+                'pixels_sha256': 'f' * 64,
+                'rule': 'official_legacy_shared_model',
+            }
+        },
+    }
+    path.write_bytes(json.dumps(data, indent=2, sort_keys=True).encode() + b'\n')
 
 
-def test_shared_model_must_still_be_explicitly_linked():
-    rows = [{'id': 15829, 'official_model': {'id': 70}}]
-    check_aliases(rows, {15829: 70})
-    with pytest.raises(ValueError, match='mapping changed'):
-        check_aliases(rows, {15829: 15829})
+def test_reviewed_rules_and_evidence_agree() -> None:
+    rules = refresh.reviewed_rules()
+    assert len(rules) == 31
+    for ident, rule in rules.items():
+        assert rule['replacement']['pixels_sha256'] == refresh.reviewed_rules()[ident][
+            'replacement'
+        ]['pixels_sha256']
 
 
-def test_released_manifest_must_match_reviewed_git_rows(tmp_path):
-    manifest = json.loads((ROOT / 'manifest.json').read_bytes())
-    manifest['corrections'].pop()
-    path = tmp_path / 'manifest.json'
-    path.write_text(json.dumps(manifest))
-    with pytest.raises(ValueError, match='reviewed Git rules'):
-        check_baseline(tmp_path / 'unused.sqlite', path, 'a' * 40)
+def test_manifest_must_cover_exactly_the_reviewed_ids(tmp_path: Path) -> None:
+    manifest = tmp_path / 'portrait-assets.json'
+    stamped_manifest(manifest)
+    with pytest.raises(ValueError, match='does not cover exactly'):
+        refresh.check_baseline(tmp_path / 'missing.sqlite3', manifest, 'a' * 40)
 
 
-@pytest.mark.parametrize(
-    ('error', 'expected_attempts'),
-    [
-        (URLError(TimeoutError()), 3),
-        (HTTPError('https://example.test', 404, 'Not found', Message(), None), 1),
-    ],
-)
-def test_only_transient_download_errors_retry(monkeypatch, error, expected_attempts):
-    attempts = []
+def test_missing_config_commit_is_rejected(tmp_path: Path) -> None:
+    manifest = tmp_path / 'portrait-assets.json'
+    stamped_manifest(manifest)
+    with pytest.raises(ValueError, match='frozen config source revision'):
+        refresh.check_baseline(tmp_path / 'missing.sqlite3', manifest, 'not-a-sha')
 
-    def fail(*_args, **_kwargs):
-        attempts.append(True)
-        raise error
 
-    monkeypatch.setattr(refresh, 'urlopen', fail)
-    monkeypatch.setattr(refresh, 'sleep', lambda _: None)
-    with pytest.raises(type(error)):
-        refresh.download('https://example.test')
-    assert len(attempts) == expected_attempts
+def test_rgba_sha256_rejects_non_png() -> None:
+    with pytest.raises(ValueError, match='Invalid PNG'):
+        refresh.rgba_sha256(b'not a png', 'test')

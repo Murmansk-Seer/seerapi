@@ -1,0 +1,96 @@
+name: Verify v5 Supplements and Portrait Assets
+
+on:
+  workflow_run:
+    workflows: [Build SeerAPI Data DB]
+    branches: [main]
+    types: [completed]
+  workflow_dispatch:
+  schedule:
+    - cron: '23 * * * *'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: v5-supplement-index
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: >-
+      github.repository == 'Murmansk-Seer/seerapi' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE: seerapi-data-v5
+      INDEX: seer-supplement-index.json
+      MANIFEST: portrait-assets.json
+      PYTHONPATH: scripts:patches/portrait-corrections
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Rebuild the published supplement index from the verified publication
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/supplement-v5"
+          mkdir -p "$work/release" "$work/rebuilt"
+          release_path="repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE"
+          gh api "$release_path" > "$work/release.json"
+          asset_digest() {
+            jq -er --arg name "$1" '.assets[]|select(.name==$name)|.digest|select(test("^sha256:[a-f0-9]{64}$"))' "$work/release.json"
+          }
+          database_hash="$(asset_digest seerapi-data.sqlite)"
+          database_hash="${database_hash#sha256:}"
+          gh release download "$RELEASE" -R "$GITHUB_REPOSITORY" -D "$work/release" \
+            -p seerapi-data.sqlite -p seerapi-data.sqlite.sha256 -p seerapi-v5-verified.sha256 \
+            -p "$MANIFEST" -p "$INDEX" -p jiuqing_supplement.json
+          for file in "$work/release"/*; do
+            name="${file##*/}"
+            actual="$(sha256sum "$file" | cut -d' ' -f1)"
+            [[ "$(asset_digest "$name")" == "sha256:$actual" ]]
+          done
+          cmp "$work/release/seerapi-data.sqlite.sha256" "$work/release/seerapi-v5-verified.sha256"
+          (cd "$work/release" && sha256sum --check seerapi-data.sqlite.sha256)
+          python -m pip install 'Pillow==12.0.0'
+          contract_version="$(python - "$work/release/seerapi-data.sqlite" <<'PY'
+          import sqlite3
+          import sys
+
+          with sqlite3.connect(sys.argv[1]) as conn:
+              try:
+                  value = conn.execute(
+                      "SELECT value FROM seerapi_metadata WHERE key='seerapi_schema_contract_version'"
+                  ).fetchone()
+              except sqlite3.DatabaseError:
+                  value = None
+          print('' if value is None else value[0])
+          PY
+          )"
+          if [ "${contract_version}" != '5' ]; then
+            echo "Released database predates schema contract v5; the next verified build publishes the supplement index."
+            exit 0
+          fi
+          python patches/portrait-corrections/supplement_index.py \
+            "$work/release/seerapi-data.sqlite" "$database_hash" "$work/release/$MANIFEST" \
+            "$work/release/jiuqing_supplement.json" \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE" \
+            "$work/rebuilt/$INDEX"
+          if cmp -s "$work/release/$INDEX" "$work/rebuilt/$INDEX"; then
+            echo 'Verified supplement index matches the verified publication.'
+            exit 0
+          fi
+          echo 'Published supplement index drifted from the verified publication; repairing.'
+          gh api "$release_path" > "$work/release.json"
+          [[ "$(asset_digest seerapi-data.sqlite)" == "sha256:$database_hash" ]]
+          [[ "$(asset_digest "$MANIFEST")" == "sha256:$(sha256sum "$work/release/$MANIFEST" | cut -d' ' -f1)" ]]
+          gh release upload "$RELEASE" "$work/rebuilt/$INDEX" -R "$GITHUB_REPOSITORY" --clobber
+          gh release download "$RELEASE" -R "$GITHUB_REPOSITORY" -p "$INDEX" -D "$work/readback"
+          cmp "$work/rebuilt/$INDEX" "$work/readback/$INDEX"

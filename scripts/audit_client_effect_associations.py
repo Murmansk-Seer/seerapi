@@ -30,6 +30,8 @@ if __package__:
     )
     from .item_exchange_sources import ItemExchangePrice
     from .release_contract import (
+        SCHEMA_CONTRACT_VERSION,
+        SCHEMA_CONTRACT_VERSION_KEY,
         finalize_release_contract,
     )
     from .release_reference_tables import replace_reference_tables
@@ -45,6 +47,8 @@ else:
     )
     from item_exchange_sources import ItemExchangePrice
     from release_contract import (
+        SCHEMA_CONTRACT_VERSION,
+        SCHEMA_CONTRACT_VERSION_KEY,
         finalize_release_contract,
     )
     from release_reference_tables import replace_reference_tables
@@ -220,6 +224,7 @@ def audit(
                         str(sum(e.available for e in entries)),
                     ),
                     ('pet_effect_association_contract', '3'),
+                    (SCHEMA_CONTRACT_VERSION_KEY, SCHEMA_CONTRACT_VERSION),
                 ],
             )
             summary = replace_pet_special_effect_facts(c, now=0)

@@ -19,6 +19,8 @@ if SCRIPT_DIRECTORY not in sys.path:
 
 from release_contract import (
     GENERATED_RELEASE_TABLES,
+    SCHEMA_CONTRACT_VERSION,
+    SCHEMA_CONTRACT_VERSION_KEY,
     SCHEMA_FINGERPRINT_KEY,
     SCHEMA_TABLES_KEY,
     finalize_release_contract,
@@ -126,6 +128,14 @@ def _create_release(path: Path, *, omit: str | None = None) -> None:
         if omit == 'seerapi_metadata':
             connection.commit()
             return
+        connection.execute(
+            'DELETE FROM seerapi_metadata WHERE key = ?',
+            (SCHEMA_CONTRACT_VERSION_KEY,),
+        )
+        connection.execute(
+            'INSERT INTO seerapi_metadata (key, value) VALUES (?, ?)',
+            (SCHEMA_CONTRACT_VERSION_KEY, SCHEMA_CONTRACT_VERSION),
+        )
         connection.commit()
 
 
@@ -157,23 +167,18 @@ def test_final_release_contract_rejects_missing_required_table(tmp_path: Path) -
         finalize_release_contract(database)
 
 
-def test_final_release_contract_removes_old_schema_version(tmp_path: Path) -> None:
+def test_final_release_contract_rejects_wrong_schema_version(tmp_path: Path) -> None:
     database = tmp_path / 'release.sqlite'
     _create_release(database)
     with sqlite3.connect(database) as connection:
         connection.execute(
-            "INSERT INTO seerapi_metadata VALUES ('seerapi_schema_contract_version', '5')",
+            'UPDATE seerapi_metadata SET value = ? WHERE key = ?',
+            ('0', SCHEMA_CONTRACT_VERSION_KEY),
         )
         connection.commit()
 
-    finalize_release_contract(database)
-    with sqlite3.connect(database) as connection:
-        assert (
-            connection.execute(
-                "SELECT value FROM seerapi_metadata WHERE key = 'seerapi_schema_contract_version'"
-            ).fetchone()
-            is None
-        )
+    with pytest.raises(ValueError, match='version mismatch'):
+        finalize_release_contract(database)
 
 
 @pytest.mark.parametrize('missing_column', [False, True])

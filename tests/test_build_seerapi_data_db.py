@@ -84,6 +84,13 @@ def _capture_exported_icon_ids(
     return 2
 
 
+def test_published_schema_contract_metadata_is_explicit() -> None:
+    assert builder.SEERAPI_SCHEMA_CONTRACT_VERSION == '5'
+    assert builder.SEERAPI_SCHEMA_CONTRACT_VERSION_KEY == (
+        'seerapi_schema_contract_version'
+    )
+
+
 @pytest.fixture(autouse=True)
 def _isolate_effect_icon_png_cache(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(
@@ -3526,7 +3533,7 @@ def test_merge_writes_item_exchange_prices(tmp_path) -> None:
         ).fetchall() == [(10, 'base'), (20, 'partner_upgrade')]
         metadata = dict(connection.execute('SELECT key,value FROM seerapi_metadata'))
         assert metadata['pet_effect_association_contract'] == '3'
-        assert 'seerapi_schema_contract_version' not in metadata
+        assert metadata['seerapi_schema_contract_version'] == '5'
         assert metadata['pet_soulmark_display_count'] == '3'
         assert metadata['pet_soulmark_display_addition_count'] == '1'
         (effect_count,) = connection.execute(

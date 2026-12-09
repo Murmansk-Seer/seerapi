@@ -1,4 +1,4 @@
-name: Build SeerAPI Data DB
+﻿name: Build SeerAPI Data DB
 
 on:
   repository_dispatch:
@@ -26,7 +26,6 @@ on:
       - "scripts/release_*.py"
       - "packages/**"
       - "patches/portrait-corrections/**"
-      - "patches/portrait-mappings/**"
       - "pyproject.toml"
       - "uv.lock"
       - "scripts/check_api_data_publication.py"
@@ -118,8 +117,8 @@ jobs:
         with:
           mode: restore
 
-      - name: Select current checkpoint namespace
-        run: python scripts/release_current_state.py select
+      - name: Select v5 checkpoint namespace
+        run: python scripts/release_v5_state.py select
 
       - name: Record planned checkpoint revision
         id: pipeline_state_ref
@@ -400,9 +399,9 @@ jobs:
           set -euo pipefail
           mkdir -p .cache/effect-icon-png .previous
           previous_db=.previous/seerapi-data.sqlite
-          python scripts/release_current_state.py download "${previous_db}"
+          python scripts/release_v5_state.py download "${previous_db}"
           if [ -s "${previous_db}" ]; then
-            python scripts/release_current_state.py verify "${previous_db}"
+            python scripts/release_v5_state.py verify "${previous_db}"
             SEERAPI_DATA_EFFECT_ICON_PNG_CACHE_DIR=.cache/effect-icon-png \
               python scripts/build_seerapi_data_db.py \
                 --seed-effect-icon-cache "${previous_db}"
@@ -490,8 +489,8 @@ jobs:
         with:
           mode: restore
 
-      - name: Select current checkpoint namespace
-        run: python scripts/release_current_state.py select
+      - name: Select v5 checkpoint namespace
+        run: python scripts/release_v5_state.py select
 
       - name: Verify planned checkpoint is unchanged
         env:
@@ -563,9 +562,25 @@ jobs:
         run: |
           set -euo pipefail
           previous_db="${RUNNER_TEMP}/previous-seerapi-data.sqlite"
-          python scripts/release_current_state.py download "${previous_db}"
+          python scripts/release_v5_state.py download "${previous_db}"
+          if [ ! -s "${previous_db}" ]; then
+            test "${CYCLE_STATUS}" = confirmed
+            legacy_dir="${RUNNER_TEMP}/v4-weekly-readonly"
+            mkdir -p "${legacy_dir}"
+            key="$(python -c 'from scripts.maintenance_baseline import baseline_boundary; import sys; print(baseline_boundary(sys.argv[1]).date())' "${CYCLE_START}")"
+            python scripts/release_v4_state.py download "${previous_db}"
+            test -s "${previous_db}"
+            gh release download seerapi-v4-maintenance-baselines --repo "${GITHUB_REPOSITORY}" \
+              --pattern "maintenance-${key}.sqlite" --pattern "maintenance-${key}.sqlite.sha256" \
+              --pattern "maintenance-${key}.json" --dir "${legacy_dir}"
+            baseline="${legacy_dir}/maintenance-${key}.sqlite"
+            python scripts/release_v5_bootstrap.py "${previous_db}" "${baseline}" \
+              "${baseline}.sha256" "${legacy_dir}/maintenance-${key}.json" "${CYCLE_START}"
+            echo "V4_BOOTSTRAP_BASELINE=${baseline}" >> "$GITHUB_ENV"
+          else
+            python scripts/release_v5_state.py verify "${previous_db}"
+          fi
           if [ -s "${previous_db}" ]; then
-            python scripts/release_current_state.py verify "${previous_db}"
             comparison_db="${previous_db}"
             version_info="$(
               python scripts/release_version_info.py \
@@ -578,7 +593,7 @@ jobs:
             echo "PREVIOUS_SEERAPI_DATA_DB=${comparison_db}" >> "$GITHUB_ENV"
             echo "Downloaded previous comparison database."
           else
-            echo "::error::Publication blocked: seed the current release with the verified predecessor."
+            echo "::error::First v5 publication blocked: no verified weekly comparison predecessor."
             exit 1
           fi
 
@@ -591,22 +606,27 @@ jobs:
           set -euo pipefail
           if [ -n "${CYCLE_START}" ] && [ "${CYCLE_STATUS}" = "confirmed" ]; then
             baseline_path="${RUNNER_TEMP}/maintenance-baseline.sqlite"
-            python scripts/maintenance_baseline.py \
-              --start "${CYCLE_START}" --output "${baseline_path}" \
-              --repository "${GITHUB_REPOSITORY}"
-            if [ ! -s "${baseline_path}" ]; then
-              # An older, cycle-bound pin is only a read-only comparison input.
-              legacy_dir="${RUNNER_TEMP}/v4-weekly-pin-readonly"
-              mkdir -p "${legacy_dir}"
-              key="$(python -c 'from scripts.maintenance_baseline import baseline_boundary; import sys; print(baseline_boundary(sys.argv[1]).date())' "${CYCLE_START}")"
-              gh release download seerapi-v4-maintenance-baselines --repo "${GITHUB_REPOSITORY}" \
-                --pattern "maintenance-${key}.sqlite" --pattern "maintenance-${key}.sqlite.sha256" \
-                --pattern "maintenance-${key}.json" --dir "${legacy_dir}"
-              baseline_path="${legacy_dir}/maintenance-${key}.sqlite"
-              PYTHONPATH="scripts:${PYTHONPATH:-}" python -c 'from pathlib import Path; from release_v5_bootstrap import verify_baseline; import sys; verify_baseline(*(Path(arg) for arg in sys.argv[1:4]), sys.argv[4])' \
-                "${baseline_path}" "${baseline_path}.sha256" "${legacy_dir}/maintenance-${key}.json" "${CYCLE_START}"
+            if [ -n "${V4_BOOTSTRAP_BASELINE:-}" ]; then
+              baseline_path="${V4_BOOTSTRAP_BASELINE}"
+            else
+              python scripts/maintenance_baseline.py \
+                --start "${CYCLE_START}" --output "${baseline_path}" \
+                --repository "${GITHUB_REPOSITORY}"
+              if [ ! -s "${baseline_path}" ]; then
+                # Until a v5 snapshot is old enough, use only the same cycle's
+                # verified v4 maintenance pin as a read-only comparison input.
+                legacy_dir="${RUNNER_TEMP}/v4-weekly-pin-readonly"
+                mkdir -p "${legacy_dir}"
+                key="$(python -c 'from scripts.maintenance_baseline import baseline_boundary; import sys; print(baseline_boundary(sys.argv[1]).date())' "${CYCLE_START}")"
+                gh release download seerapi-v4-maintenance-baselines --repo "${GITHUB_REPOSITORY}" \
+                  --pattern "maintenance-${key}.sqlite" --pattern "maintenance-${key}.sqlite.sha256" \
+                  --pattern "maintenance-${key}.json" --dir "${legacy_dir}"
+                baseline_path="${legacy_dir}/maintenance-${key}.sqlite"
+                PYTHONPATH="scripts:${PYTHONPATH:-}" python -c 'from pathlib import Path; from release_v5_bootstrap import verify_baseline; import sys; verify_baseline(*(Path(arg) for arg in sys.argv[1:4]), sys.argv[4])' \
+                  "${baseline_path}" "${baseline_path}.sha256" "${legacy_dir}/maintenance-${key}.json" "${CYCLE_START}"
+              fi
             fi
-            test -f "${baseline_path}" || { echo '::error::No verified maintenance baseline'; exit 1; }
+            test -f "${baseline_path}" || { echo '::error::No verified v5 maintenance baseline'; exit 1; }
             echo "PREVIEW_CYCLE_BASELINE=${baseline_path}" >> "$GITHUB_ENV"
           fi
 
@@ -745,6 +765,88 @@ jobs:
             --mount-repository "${GITHUB_REPOSITORY}" \
             --mount-revision "${{ steps.mount_assets.outputs.revision }}"
 
+      - name: Resolve corrected portrait snapshot
+        id: portrait_snapshot
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repository="Murmansk-Seer/seer-unity-assets"
+          work="${RUNNER_TEMP}/corrected-portraits"
+          mkdir -p "$work"
+          refs="$(git ls-remote "https://github.com/${repository}.git" refs/heads/portrait-corrected 'refs/tags/portrait-corrected-*')"
+          branch_sha="$(awk '$2=="refs/heads/portrait-corrected"{print $1}' <<<"${refs}")"
+          if [ -z "${branch_sha}" ]; then
+            echo "::error::Asset repository has no portrait-corrected snapshot branch; refusing to publish uncorrected portraits." >&2
+            exit 1
+          fi
+          tag="$(awk -v sha="${branch_sha}" '$1==sha && $2 ~ /^refs\/tags\/portrait-corrected-/{sub("refs/tags/","",$2); print $2}' <<<"${refs}" | sort | head -n1)"
+          if [ -z "${tag}" ]; then
+            echo "::error::portrait-corrected head ${branch_sha} is not tagged; refusing an unpinned snapshot." >&2
+            exit 1
+          fi
+          curl -fsSL --retry 3 --retry-delay 2 \
+            "https://raw.githubusercontent.com/${repository}/${branch_sha}/portrait-assets.json" \
+            --output "$work/portrait-assets.json"
+          python - "$work/portrait-assets.json" "$branch_sha" "$tag" "$work/portrait-assets-release.json" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          source, revision, ref, target = sys.argv[1:5]
+          payload = json.loads(Path(source).read_text(encoding="utf-8"))
+          if payload.get("format") != "seer-portrait-assets/1":
+              raise SystemExit("corrected portrait snapshot has an unknown format")
+          snapshot = payload.setdefault("snapshot", {})
+          if snapshot.get("repository") not in (None, "Murmansk-Seer/seer-unity-assets"):
+              raise SystemExit("corrected portrait snapshot names an unexpected repository")
+          snapshot["repository"] = "Murmansk-Seer/seer-unity-assets"
+          snapshot["ref"] = ref
+          snapshot["revision"] = revision
+          base = payload.get("source", {}).get("base_revision")
+          if not isinstance(base, str) or len(base) != 40 or base == revision:
+              raise SystemExit("corrected portrait snapshot has an invalid base revision")
+          entries = payload.get("entries") or {}
+          if not entries:
+              raise SystemExit("corrected portrait snapshot has no entries")
+          Path(target).write_text(
+              json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+              encoding="utf-8",
+          )
+          print(f"Resolved {len(entries)} corrected portraits from Murmansk-Seer/seer-unity-assets@{revision} ({ref})")
+          PY
+          echo "revision=${branch_sha}" >> "$GITHUB_OUTPUT"
+          echo "ref=${tag}" >> "$GITHUB_OUTPUT"
+          echo "manifest=$work/portrait-assets.json" >> "$GITHUB_OUTPUT"
+          echo "release_manifest=$work/portrait-assets-release.json" >> "$GITHUB_OUTPUT"
+
+      - name: Read back corrected portraits from public mirrors
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          work="${RUNNER_TEMP}/corrected-portraits"
+          python scripts/verify_portrait_snapshot.py \
+            --manifest "$work/portrait-assets.json" \
+            --revision "${{ steps.portrait_snapshot.outputs.revision }}" \
+            --ref "${{ steps.portrait_snapshot.outputs.ref }}" \
+            --json-report "$work/portrait-readback.json"
+
+      - name: Bind corrected portrait revision into the database
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          work="${RUNNER_TEMP}/corrected-portraits"
+          python scripts/apply_portrait_snapshot.py \
+            --database seerapi-data.sqlite \
+            --manifest "$work/portrait-assets.json" \
+            --revision "${{ steps.portrait_snapshot.outputs.revision }}" \
+            --ref "${{ steps.portrait_snapshot.outputs.ref }}" \
+            --verify-remote \
+            --json-report "$work/portrait-apply.json"
+
       - name: Validate final release contract
         id: source_quality
         env:
@@ -808,7 +910,7 @@ jobs:
             gh release create "${tag}" \
               --repo "${GITHUB_REPOSITORY}" \
               --title "SeerAPI Historical Data DBs" \
-              --notes "Read-only historical snapshots for the five newest official ConfigPackages." \
+              --notes "Contract v5 snapshots; the five newest official ConfigPackage versions are retained." \
               --latest=false
           fi
           gh release upload "${tag}" \
@@ -881,15 +983,15 @@ jobs:
           def cell(value: object) -> str:
               return str(value).replace("\n", " ").replace("\r", " ").replace("|", "\\|")[:180]
 
-          lines = ["# 资源解析报告", "", "## 魂印图标", ""]
+          lines = ["# 璧勬簮瑙ｆ瀽鎶ュ憡", "", "## 榄傚嵃鍥炬爣", ""]
           if not soulmark_rows:
-              lines.append("本次所有已验证魂印图标均已生成可用 PNG。")
+              lines.append("鏈鎵€鏈夊凡楠岃瘉榄傚嵃鍥炬爣鍧囧凡鐢熸垚鍙敤 PNG銆?)
           else:
               lines.extend(
                   [
-                      f"本次有 {len(soulmark_rows)} 条精灵/魂印映射未生成 PNG。",
+                      f"鏈鏈?{len(soulmark_rows)} 鏉＄簿鐏?榄傚嵃鏄犲皠鏈敓鎴?PNG銆?,
                       "",
-                      "| 图标 | 精灵 | 魂印 | 效果 | 原因 | 详情 |",
+                      "| 鍥炬爣 | 绮剧伒 | 榄傚嵃 | 鏁堟灉 | 鍘熷洜 | 璇︽儏 |",
                       "| --- | --- | --- | --- | --- | --- |",
                   ]
               )
@@ -903,15 +1005,15 @@ jobs:
                   asset_error,
                   png_error,
               ) in soulmark_rows:
-                  cause = "官方资源不可用" if int(asset_status) != 200 else "FFDec 未生成有效 PNG"
+                  cause = "瀹樻柟璧勬簮涓嶅彲鐢? if int(asset_status) != 200 else "FFDec 鏈敓鎴愭湁鏁?PNG"
                   detail = (
                       asset_error
                       or (
-                          f"官方返回 HTTP {asset_status}"
+                          f"瀹樻柟杩斿洖 HTTP {asset_status}"
                           if int(asset_status) != 200
                           else png_error
                       )
-                      or "未提供错误详情"
+                      or "鏈彁渚涢敊璇鎯?
                   )
                   lines.append(
                       "| {icon_id} | {pet_name} ({pet_id}) | {soulmark_id} | {effect_id} | {cause} | {detail} |".format(
@@ -925,15 +1027,15 @@ jobs:
                       )
                   )
 
-          lines.extend(["", "## 经典皮肤图片", ""])
+          lines.extend(["", "## 缁忓吀鐨偆鍥剧墖", ""])
           if not skin_rows:
-              lines.append("本次所有经典皮肤头像与立绘均已确认或完成可信来源回溯。")
+              lines.append("鏈鎵€鏈夌粡鍏哥毊鑲ゅご鍍忎笌绔嬬粯鍧囧凡纭鎴栧畬鎴愬彲淇℃潵婧愬洖婧€?)
           else:
               lines.extend(
                   [
-                      f"本次有 {len(skin_rows)} 个经典皮肤图片资源未能确认。",
+                      f"鏈鏈?{len(skin_rows)} 涓粡鍏哥毊鑲ゅ浘鐗囪祫婧愭湭鑳界‘璁ゃ€?,
                       "",
-                      "| 皮肤 | 原始资源 | 头像 | 立绘 | 回溯来源精灵 |",
+                      "| 鐨偆 | 鍘熷璧勬簮 | 澶村儚 | 绔嬬粯 | 鍥炴函鏉ユ簮绮剧伒 |",
                       "| --- | --- | --- | --- | --- |",
                   ]
               )
@@ -955,38 +1057,33 @@ jobs:
               summary.write(report)
           PY
 
-      - name: Stage verified portrait mappings
-        shell: bash
-        run: |
-          set -euo pipefail
-          work="${RUNNER_TEMP}/portrait-mapping-publication"
-          mapping_path=patches/portrait-mappings/candidate.json
-          mapping_sha="$(git show "HEAD:$mapping_path" | sha256sum | cut -d' ' -f1)"
-          python patches/portrait-mappings/build_mapping_publication.py \
-            seerapi-data.sqlite "$mapping_path" "$mapping_sha" \
-            "$work"
-          mv "$work/seerapi-data.sqlite" seerapi-data.sqlite
-          cp "$work/portrait-mappings.json" "$work/portrait-mapping-index.json" .
-
       - name: Generate SHA256 checksum
         run: sha256sum seerapi-data.sqlite > seerapi-data.sqlite.sha256
 
-      - name: Bind pet data supplement discovery to the final database
+      - name: Bind unified correction discovery to the final database
         shell: bash
         run: |
           set -euo pipefail
           read -r database_sha _ < seerapi-data.sqlite.sha256
           PYTHONPATH=scripts python patches/portrait-corrections/supplement_index.py \
-            seerapi-data.sqlite "$database_sha" - \
+            seerapi-data.sqlite "$database_sha" "${{ steps.portrait_snapshot.outputs.release_manifest }}" \
             patches/portrait-corrections/jiuqing_supplement.json \
-            "https://github.com/$GITHUB_REPOSITORY/releases/download/seerapi-data-latest" \
-            seer-supplement-index.json --mapping-index portrait-mapping-index.json
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/seerapi-data-v5" \
+            seer-supplement-index.json
+
+      - name: Stage corrected portrait publication evidence
+        run: |
+          set -euo pipefail
+          mkdir -p portrait-release
+          cp "${{ steps.portrait_snapshot.outputs.release_manifest }}" portrait-release/portrait-assets.json
+          cp "${RUNNER_TEMP}/corrected-portraits/portrait-readback.json" portrait-release/portrait-readback.json
+          cp "${RUNNER_TEMP}/corrected-portraits/portrait-apply.json" portrait-release/portrait-apply.json
 
       - name: Upload to Release
         id: upload_release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: seerapi-data-latest
+          tag_name: seerapi-data-v5
           name: SeerAPI Data DB
           make_latest: false
           body: |
@@ -1006,20 +1103,14 @@ jobs:
             Source ConfigPackage manifest sha256: ${{ needs.plan.outputs.remote_config_package_manifest_sha }}
 
             Official cost time anomalies: ${{ steps.source_quality.outputs.peak_time_anomaly_count }}
-            官方 cost 日期原值完整保留；若存在上述异常，对应配额时间区间不可信，未推算或修造日期。
-
-            ### 立绘映射
-
-            通过 portrait-mapping-index.json 和 portrait-mappings.json 提供按展示 ID 查找的修正规则。
-            也可从 [api-data Pages](https://murmansk-seer.github.io/api-data/v1/data/portrait-mapping-index.json) 获取映射索引。
-            旧 portrait-corrections-index.json、portrait-corrections-manifest.json、portrait-<展示ID>.png 下载地址
-            和 SQLite 的 pet_portrait_correction 已退役。九青 4543 资料仍通过 seer-supplement-index.json 提供。
+            瀹樻柟 cost 鏃ユ湡鍘熷€煎畬鏁翠繚鐣欙紱鑻ュ瓨鍦ㄤ笂杩板紓甯革紝瀵瑰簲閰嶉鏃堕棿鍖洪棿涓嶅彲淇★紝鏈帹绠楁垨淇€犳棩鏈熴€?
           files: |
             seerapi-data.sqlite
             seerapi-data.sqlite.sha256
             seer-supplement-index.json
-            portrait-mapping-index.json
-            portrait-mappings.json
+            portrait-release/portrait-assets.json
+            portrait-release/portrait-readback.json
+            portrait-release/portrait-apply.json
             patches/portrait-corrections/jiuqing_supplement.json
             effect-icon-render-report.md
 
@@ -1031,17 +1122,18 @@ jobs:
           set -euo pipefail
           directory="${RUNNER_TEMP}/verify-published-release"
           mkdir -p "$directory"
-          gh release download seerapi-data-latest --repo "$GITHUB_REPOSITORY" \
+          gh release download seerapi-data-v5 --repo "$GITHUB_REPOSITORY" \
             --pattern 'seerapi-data.sqlite*' --dir "$directory" --clobber
-          gh release download seerapi-data-latest --repo "$GITHUB_REPOSITORY" --dir "$directory" \
-            --pattern seer-supplement-index.json --pattern jiuqing_supplement.json \
-            --pattern portrait-mapping-index.json --pattern portrait-mappings.json
-          python patches/portrait-mappings/verify_mapping_publication.py \
-            "$directory/seerapi-data.sqlite" "$directory"
-          cmp portrait-mapping-index.json "$directory/portrait-mapping-index.json"
-          cmp portrait-mappings.json "$directory/portrait-mappings.json"
+          gh release download seerapi-data-v5 --repo "$GITHUB_REPOSITORY" --dir "$directory" \
+            --pattern seer-supplement-index.json --pattern jiuqing_supplement.json
+          gh release download seerapi-data-v5 --repo "$GITHUB_REPOSITORY" --dir "$directory" \
+            --pattern portrait-assets.json --pattern portrait-readback.json --pattern portrait-apply.json
           cmp seer-supplement-index.json "$directory/seer-supplement-index.json"
           cmp patches/portrait-corrections/jiuqing_supplement.json "$directory/jiuqing_supplement.json"
+          cmp portrait-release/portrait-assets.json "$directory/portrait-assets.json"
+          python scripts/verify_portrait_snapshot.py \
+            --manifest portrait-release/portrait-assets.json \
+            --json-report "${RUNNER_TEMP}/published-portrait-readback.json"
           cmp seerapi-data.sqlite.sha256 "$directory/seerapi-data.sqlite.sha256"
           (cd "$directory" && sha256sum --check seerapi-data.sqlite.sha256)
           python scripts/release_contract.py --database "$directory/seerapi-data.sqlite" \
@@ -1072,16 +1164,16 @@ jobs:
 
       - name: Persist verified publication checkpoint
         if: steps.verify_release.outcome == 'success'
-        run: python scripts/release_current_state.py merge
+        run: python scripts/release_v5_state.py merge
 
-      - name: Advertise verified database digest
+      - name: Advertise verified v5 database digest
         if: steps.verify_release.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          cp seerapi-data.sqlite.sha256 seerapi-data-verified.sha256
-          gh release upload seerapi-data-latest seerapi-data-verified.sha256 --repo "$GITHUB_REPOSITORY" --clobber
+          cp seerapi-data.sqlite.sha256 seerapi-v5-verified.sha256
+          gh release upload seerapi-data-v5 seerapi-v5-verified.sha256 --repo "$GITHUB_REPOSITORY" --clobber
 
       - name: Publish verified publication checkpoint
         if: steps.verify_release.outcome == 'success'
@@ -1103,12 +1195,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         with:
           jobs: ${{ toJSON(needs) }}
-          release-tag: seerapi-data-latest
+          release-tag: seerapi-data-v5
           evidence: '{"published":"${{ needs.build.outputs.published }}","blocked":${{ needs.plan.result == ''skipped'' || needs.plan.outputs.blocked == ''true'' }},"source":"${{ needs.plan.outputs.remote_sha }}","config_source":"${{ needs.plan.outputs.config_source }}","published_source":"${{ needs.plan.outputs.published_source }}","config_version":"${{ needs.plan.outputs.remote_config_package_version }}","build_commit":"${{ needs.plan.outputs.build_sha }}","skip":"${{ needs.plan.outputs.skip }}"}'
   result:
     if: ${{ always() }}
     needs: report
-    name: ${{ needs.report.outputs.label || '失败 · 状态报告未完成' }}
+    name: ${{ needs.report.outputs.label || '澶辫触 路 鐘舵€佹姤鍛婃湭瀹屾垚' }}
     runs-on: ubuntu-latest
     steps:
       - env:
