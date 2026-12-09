@@ -1,8 +1,20 @@
 # Temporary Seer portrait corrections / 临时立绘修正
 
-The current SeerAPI feed embeds verified portrait corrections. This directory
-also supplies the shared discovery indexes and optional client overlay export;
-all official runtime assets use `seerapi-data-latest`.
+SeerAPI materializes verified portrait corrections into an immutable asset
+snapshot. The `seerapi-data-latest` release publishes the matching
+`portrait-assets.json` and binds the runtime asset manifest to the same commit.
+Clients fetch the normal path for the requested display ID. The original
+material remains available at the published `source.base_revision`.
+
+SeerAPI 将已核验的立绘校正生成到固定素材快照。`seerapi-data-latest` 发布对应的
+`portrait-assets.json`，数据库素材清单指向同一提交。客户端按展示 ID 取图，原图仍可
+从 `source.base_revision` 指定的官方素材快照读取。
+
+`materialize.py` verifies the rule inputs and builds the corrected staging tree.
+`snapshot.py` publishes its immutable revision, and the database workflow
+checks the published bytes before binding the snapshot into SQLite. The rule
+manifests remain available for provenance and for older consumers during
+migration.
 
 - [立绘错误报告及对照图索引](REPORT.md)
 - [逐项证据与指纹](entries.md) · [结构化证据](evidence.json)
