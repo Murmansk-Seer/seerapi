@@ -7,7 +7,7 @@ import shutil
 import sqlite3
 import sys
 
-from mapping_registry import load_rules
+from mapping_registry import load_output_hashes
 from verify_mapping_publication import database_sha256, verify
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
@@ -23,7 +23,7 @@ def build(
     retain_legacy: bool = False,
 ) -> None:
     payload = mapping.read_bytes()
-    rules = load_rules(payload, expected_digest)
+    output_hashes = load_output_hashes(payload, expected_digest)
     rows = json.loads(payload)['rows']
     output.mkdir()
     database = output / 'seerapi-data.sqlite'
@@ -39,7 +39,7 @@ def build(
                     'SELECT display_id, replacement_sha256 FROM pet_portrait_correction'
                 )
             )
-            if old != {ident: rule.donor_bytes for ident, rule in rules.items()}:
+            if old != output_hashes:
                 raise ValueError(
                     'Replacement rules do not cover the verified legacy rows'
                 )

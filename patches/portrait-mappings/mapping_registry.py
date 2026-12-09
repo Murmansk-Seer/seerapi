@@ -1,11 +1,9 @@
-"""Load resolver rules from a verified mapping generation."""
+"""Verify a mapping publication and return its declared output hashes."""
 
 import hashlib
 import hmac
 import json
 import re
-
-from portrait_endpoint import Rule
 
 
 def hex_digest(value: str, length: int) -> str:
@@ -14,7 +12,7 @@ def hex_digest(value: str, length: int) -> str:
     return value
 
 
-def load_rules(payload: bytes, expected_sha256: str) -> dict[int, Rule]:
+def load_output_hashes(payload: bytes, expected_sha256: str) -> dict[int, str]:
     if not 0 < len(payload) <= 1024 * 1024:
         raise ValueError('Invalid portrait mapping size')
     if not hmac.compare_digest(
@@ -40,12 +38,8 @@ def load_rules(payload: bytes, expected_sha256: str) -> dict[int, Rule]:
         hashes = tuple(hex_digest(h, 32) for h in gate['model_bundle_hashes'])
         if not hashes or len(set(hashes)) != len(hashes):
             raise ValueError('Invalid model bundle evidence')
-        rules[ident] = Rule(
-            str(ident),
-            hex_digest(gate['official_portrait_pixels_sha256'], 64),
-            hex_digest(gate['official_portrait_bundle_hash'], 32),
-            hashes,
-            hex_digest(expected['decoded_rgba_pixels_sha256'], 64),
-            hex_digest(expected['png_bytes_sha256'], 64),
-        )
+        hex_digest(gate['official_portrait_pixels_sha256'], 64)
+        hex_digest(gate['official_portrait_bundle_hash'], 32)
+        hex_digest(expected['decoded_rgba_pixels_sha256'], 64)
+        rules[ident] = hex_digest(expected['png_bytes_sha256'], 64)
     return rules
