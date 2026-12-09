@@ -1,83 +1,155 @@
-"""Contract tests for the shared API and Release discovery index."""
+﻿"""Contract tests for binding a corrected snapshot to a published database."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 import sqlite3
+import sys
 
-from PIL import Image
-from publication import MANIFEST_NAME, build_index, digest, file_sha256
 import pytest
 
-MANIFEST_URL = f'https://example.test/v5/{MANIFEST_NAME}'
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import publication  
+
+CONFIG = '20261207150635'
+BASE = '6d92239f381309df9d2d6f319e946dafdd8a0f70'
+REVISION = 'a' * 40
+TREE = 'b' * 40
+SHA = 'c' * 64
+PIXELS = 'd' * 64
+REF = 'portrait-corrected-20261207'
+
+
+def write_manifest(path: Path, revision: str | None = REVISION) -> bytes:
+    data = {
+        'format': publication.FORMAT,
+        'snapshot': {
+            'repository': publication.REPOSITORY,
+            'ref': REF,
+            'revision': revision,
+            'tree': TREE,
+        },
+        'source': {'config': CONFIG, 'base_revision': BASE},
+        'entries': {
+            '15829': {
+                'path': 'newseer/assets/art/ui/assets/pet/body/15829.png',
+                'blob_sha1': 'e' * 40,
+                'sha256': SHA,
+                'pixels_sha256': PIXELS,
+                'rule': 'official_legacy_shared_model',
+            }
+        },
+    }
+    content = json.dumps(data, indent=2, sort_keys=True).encode() + b'\n'
+    path.write_bytes(content)
+    return content
 
 
 @pytest.fixture
-def inputs(tmp_path: Path) -> tuple[Path, Path]:
-    database = tmp_path / 'seerapi-data.sqlite'
-    with sqlite3.connect(database) as conn:
-        conn.execute('CREATE TABLE seerapi_metadata (key TEXT, value TEXT)')
+def database(tmp_path: Path) -> Path:
+    path = tmp_path / 'seerapi.sqlite3'
+    with sqlite3.connect(path) as conn:
+        conn.execute('CREATE TABLE seerapi_metadata (key TEXT PRIMARY KEY, value TEXT)')
         conn.executemany(
             'INSERT INTO seerapi_metadata VALUES (?, ?)',
             [
-                ('config_package_version', '20261204165006'),
+                ('config_package_version', CONFIG),
                 ('seerapi_schema_contract_version', '5'),
+                ('portrait_asset_revision', REVISION),
+                ('portrait_asset_manifest_sha256', 'placeholder'),
             ],
         )
-    pixels = Image.new('RGBA', (2, 2), (0, 0, 0, 255))
-    png = tmp_path / 'portrait-823.png'
-    pixels.save(png)
-    manifest = tmp_path / MANIFEST_NAME
-    manifest.write_text(
-        json.dumps(
-            {
-                'format': 'seer-portrait-corrections',
-                'version': 1,
-                'patch_version': '20261207-v1',
-                'corrections': [
-                    {
-                        'id': 823,
-                        'replacement': {
-                            'path': png.name,
-                            'sha256': file_sha256(png),
-                            'pixels_sha256': digest(pixels.tobytes()),
-                        },
-                    }
-                ],
-            }
-        ),
-        encoding='utf-8',
+        conn.execute(
+            'CREATE TABLE render_asset_manifest (asset_kind TEXT, asset_key TEXT, '
+            'available INTEGER, source TEXT)'
+        )
+        conn.execute(
+            'CREATE TABLE pet_portrait_correction (display_id INTEGER PRIMARY KEY, '
+            'replacement_sha256 TEXT, replacement_pixels_sha256 TEXT, rule TEXT)'
+        )
+    return path
+
+
+def stamp_database(database: Path, manifest: Path) -> str:
+    sha = publication.file_sha256(manifest)
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            'UPDATE seerapi_metadata SET value = ? WHERE key = ?',
+            (sha, 'portrait_asset_manifest_sha256'),
+        )
+    return sha
+
+
+def test_build_index_identity(tmp_path: Path, database: Path) -> None:
+    manifest = tmp_path / publication.MANIFEST_NAME
+    content = write_manifest(manifest)
+    expected_sha = hashlib.sha256(content).hexdigest()
+    stamp_database(database, manifest)
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            'INSERT INTO pet_portrait_correction VALUES (15829, ?, ?, ?)',
+            (SHA, PIXELS, 'official_legacy_shared_model'),
+        )
+    sha = publication.file_sha256(database)
+    index = json.loads(publication.build_index(database, sha, manifest))
+    assert index['format'] == 'seer-portrait-index/1'
+    assert index['publication'] == {
+        'database_sha256': sha,
+        'config_package_version': CONFIG,
+    }
+    assert index['snapshot'] == {
+        'repository': publication.REPOSITORY,
+        'ref': REF,
+        'revision': REVISION,
+        'tree': TREE,
+    }
+    assert index['manifest'] == {'name': 'portrait-assets.json', 'sha256': expected_sha}
+    assert index['entries'] == 1
+    assert publication.build_index(database, sha, manifest) == publication.build_index(
+        database, sha, manifest
     )
-    return database, manifest
 
 
-def test_index_pins_the_exact_manifest_and_database(inputs: tuple[Path, Path]) -> None:
-    database, manifest = inputs
-    data = build_index(database, file_sha256(database), manifest, MANIFEST_URL)
-    row = json.loads(data)
-    assert row['manifest']['sha256'] == file_sha256(manifest)
-    assert row['manifest']['url'] == MANIFEST_URL
-    assert row['manifest']['revision'] == '20261207-v1'
-    assert row['publication']['database_sha256'] == file_sha256(database)
-    assert data == build_index(database, file_sha256(database), manifest, MANIFEST_URL)
-
-
-def test_changed_assets_cannot_advance_index(inputs: tuple[Path, Path]) -> None:
-    database, manifest = inputs
+def test_unverified_database_is_rejected(tmp_path: Path, database: Path) -> None:
+    manifest = tmp_path / publication.MANIFEST_NAME
+    write_manifest(manifest)
+    stamp_database(database, manifest)
     with pytest.raises(ValueError, match='verified publication'):
-        build_index(database, '0' * 64, manifest, MANIFEST_URL)
-    (manifest.parent / 'portrait-823.png').write_bytes(b'wrong image')
-    with pytest.raises(ValueError, match='File SHA256 mismatch'):
-        build_index(database, file_sha256(database), manifest, MANIFEST_URL)
+        publication.build_index(database, '0' * 64, manifest)
 
 
-def test_empty_manifest_explicitly_retires_all_rows(inputs: tuple[Path, Path]) -> None:
-    database, manifest = inputs
-    source = json.loads(manifest.read_bytes())
-    source['corrections'] = []
-    manifest.write_text(json.dumps(source), encoding='utf-8')
-    result = json.loads(
-        build_index(database, file_sha256(database), manifest, MANIFEST_URL)
-    )
-    assert result['manifest']['sha256'] == file_sha256(manifest)
+def test_embedded_rows_must_match(tmp_path: Path, database: Path) -> None:
+    manifest = tmp_path / publication.MANIFEST_NAME
+    write_manifest(manifest)
+    stamp_database(database, manifest)
+    sha = publication.file_sha256(database)
+    with pytest.raises(ValueError, match='Embedded portrait rows differ'):
+        publication.build_index(database, sha, manifest)
+
+
+def test_config_mismatch_is_rejected(tmp_path: Path, database: Path) -> None:
+    manifest = tmp_path / publication.MANIFEST_NAME
+    path = tmp_path / 'other.json'
+    write_manifest(path)
+    data = json.loads(path.read_bytes())
+    data['source']['config'] = '20261204000000'
+    path.write_bytes(json.dumps(data, indent=2, sort_keys=True).encode() + b'\n')
+    stamp_database(database, path)
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            'INSERT INTO pet_portrait_correction VALUES (15829, ?, ?, ?)',
+            (SHA, PIXELS, 'official_legacy_shared_model'),
+        )
+    sha = publication.file_sha256(database)
+    with pytest.raises(ValueError, match='config differ'):
+        publication.build_index(database, sha, path)
+
+
+def test_unstamped_manifest_is_rejected(tmp_path: Path) -> None:
+    manifest = tmp_path / publication.MANIFEST_NAME
+    write_manifest(manifest, revision=None)
+    with pytest.raises(ValueError, match='snapshot commit identity'):
+        publication.manifest_identity(manifest)

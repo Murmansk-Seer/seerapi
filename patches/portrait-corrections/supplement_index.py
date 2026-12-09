@@ -7,17 +7,22 @@ import json
 from pathlib import Path
 import sqlite3
 
-from build import LIMIT, digest
-from publication import database_version, manifest_identity, require
+from publication import database_version, digest, manifest_identity, require
+from snapshot import RAW, REPOSITORY
 
 INDEX_NAME = 'seer-supplement-index.json'
+LIMIT = 32 * 1024 * 1024
 
 
 def build_index(
     database: Path, sha256: str, manifest: Path, supplement: Path, base_url: str
 ) -> bytes:
     version = database_version(database, sha256)
-    revision, manifest_digest = manifest_identity(manifest)
+    identity = manifest_identity(manifest)
+    require(
+        identity['config'] == version,
+        'Snapshot config and database config differ',
+    )
     require(supplement.stat().st_size <= LIMIT, 'Oversized pet supplement')
     raw = supplement.read_bytes()
     data = json.loads(raw)
@@ -27,6 +32,11 @@ def build_index(
     )
     pet = data['pet']
     pet_id = pet['id']
+    entries = identity['entries']
+    expected = {
+        int(key): (entry['sha256'], entry['pixels_sha256'])
+        for key, entry in entries.items()
+    }
     with sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True) as db:
         require(
             db.execute(
@@ -78,16 +88,19 @@ def build_index(
             ),
             'Supplement skill links do not match the v5 catalog',
         )
-        portraits = db.execute(
-            'SELECT display_id, replacement_sha256 FROM pet_portrait_correction'
-        ).fetchall()
-    corrections = json.loads(manifest.read_bytes())['corrections']
+        portraits = {
+            int(display): (replacement, pixels)
+            for display, replacement, pixels in db.execute(
+                'SELECT display_id, replacement_sha256, replacement_pixels_sha256 '
+                'FROM pet_portrait_correction'
+            )
+        }
     require(
-        dict(portraits)
-        == {row['id']: row['replacement']['sha256'] for row in corrections},
+        portraits == expected,
         'Published portrait manifest does not match the embedded v5 portraits',
     )
     base_url = base_url.rstrip('/')
+    revision = identity['revision']
     items = [
         {
             'pet_id': pet_id,
@@ -98,14 +111,16 @@ def build_index(
         },
         *(
             {
-                'pet_id': row['id'],
+                'pet_id': int(key),
                 'kind': 'portrait',
-                'display_id': row['id'],
+                'display_id': int(key),
                 'revision': revision,
-                'url': f'{base_url}/{manifest.name}',
-                'sha256': manifest_digest,
+                'url': RAW.format(
+                    repository=REPOSITORY, ref=revision, path=entries[key]['path']
+                ),
+                'sha256': entries[key]['sha256'],
             }
-            for row in corrections
+            for key in sorted(entries, key=int)
         ),
     ]
     return (

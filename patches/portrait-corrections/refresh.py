@@ -1,30 +1,25 @@
-"""Recheck every released portrait against the current verified v5 inputs."""
+"""Recheck every published portrait against the frozen v5 inputs and Git rules."""
 
 from __future__ import annotations
 
 import hashlib
-from io import BytesIO
+import io
 import json
 from pathlib import Path
 import re
 import sqlite3
-from time import sleep, time_ns
+from time import sleep
 from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
-from build import LIMIT, ROOT, digest
-from config_package_sources import BytesReader, parse_package_manifest
 from PIL import Image
-from publication import PACKAGE_VERSION, require
+from publication import manifest_identity, require
+from snapshot import RAW, REPOSITORY
 
-OFFICIAL = 'https://newseer.61.com/Assets/StandaloneWindows64'
-MIRROR = 'Murmansk-Seer/seer-unity-assets'
-BODY = 'Assets/Art/Ui/assets/pet/body/'
-GEOMETRY = (
-    'Assets/Game/UI/petBag/mainPanel/MainPanelMiddlePart.prefab',
-    'Assets/Game/Configs/clientCustom/PetAnimTransformConfig.asset',
-)
+ROOT = Path(__file__).resolve().parent
+LIMIT = 32 * 1024 * 1024
 REF = re.compile(r'[0-9a-f]{40}')
+CONFIG = re.compile(r'[0-9]{14}')
 
 
 def download(url: str) -> bytes:
@@ -32,7 +27,7 @@ def download(url: str) -> bytes:
         try:
             with urlopen(url, timeout=25) as response:
                 content = response.read(LIMIT + 1)
-            require(len(content) <= LIMIT, f'Oversized official resource: {url}')
+            require(len(content) <= LIMIT, f'Oversized resource: {url}')
             return content
         except HTTPError as error:
             if attempt == 2 or error.code not in {408, 429, 500, 502, 503, 504}:
@@ -49,53 +44,45 @@ def download(url: str) -> bytes:
     raise AssertionError('Unreachable download retry state')
 
 
-def package(name: str, version: str) -> bytes:
-    require(
-        PACKAGE_VERSION.fullmatch(version) is not None,
-        'Invalid official manifest version',
-    )
-    return download(f'{OFFICIAL}/{name}/PackageManifest_{name}_{version}.bytes')
-
-
-def model_dependencies(data: bytes, wanted: set[str]) -> dict[str, list[str]]:
-    bundles = parse_package_manifest(data).bundles
-    reader = BytesReader(data)
-    reader.read_u32()
-    reader.read_text()
-    for _ in range(3):
-        reader.read_bool()
-    reader.read_i32()
-    reader.read_text()
-    reader.read_text()
-    found = {}
-    for _ in range(reader.read_i32()):
-        asset = reader.read_text()
-        owner = reader.read_i32()
-        dependencies = [reader.read_i32() for _ in range(reader.read_u16())]
-        if asset in wanted:
-            indexes = tuple(dict.fromkeys((owner, *dependencies)))
+def rgba_sha256(data: bytes, label: str) -> str:
+    try:
+        with Image.open(io.BytesIO(data)) as image:
             require(
-                asset not in found
-                and all(0 <= index < len(bundles) for index in indexes),
-                f'Invalid model dependency record: {asset}',
+                image.format == 'PNG' and image.width * image.height <= 16_000_000,
+                f'Invalid PNG: {label}',
             )
-            found[asset] = [bundles[index].file_hash for index in indexes]
-    return found
+            return hashlib.sha256(image.convert('RGBA').tobytes()).hexdigest()
+    except OSError as error:
+        raise ValueError(f'Invalid PNG: {label}: {error}') from error
 
 
-def source_revision(value: str, ident: int) -> str:
-    prefix = f'{MIRROR}@'
-    path = f'newseer/assets/art/ui/assets/pet/body/{ident}.png'
-    match = re.fullmatch(
-        re.escape(prefix)
-        + r'([0-9a-f]{40}):'
-        + re.escape(path)
-        + r'#blob:[0-9a-f]{40}',
-        value,
+def sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def reviewed_rules() -> dict[int, dict]:
+    rules = json.loads((ROOT / 'manifest.json').read_bytes())
+    evidence = json.loads((ROOT / 'evidence.json').read_bytes())
+    require(
+        rules.get('format') == 'seer-portrait-calibration-patch',
+        'Unexpected reviewed rule format',
     )
-    require(match is not None, f'Missing pinned v5 portrait source: {ident}')
-    assert match is not None
-    return match[1]
+    rows = {row['id']: row for row in rules['corrections']}
+    proofs = {row['id']: row for row in evidence['verified']}
+    require(set(rows) == set(proofs), 'Rules and evidence disagree on display IDs')
+    for ident, row in rows.items():
+        proof = proofs[ident]
+        require(
+            row['replacement']['pixels_sha256']
+            == proof['replacement']['pixels_sha256'],
+            f'Evidence and rule disagree on replacement pixels: {ident}',
+        )
+        require(
+            row['apply_if']['official_portrait_pixels_sha256']
+            == proof['original']['pixels_sha256'],
+            f'Evidence and rule disagree on official pixels: {ident}',
+        )
+    return rows
 
 
 def check_aliases(rows: list[dict], aliases: dict[int, int]) -> None:
@@ -112,97 +99,108 @@ def check_baseline(database: Path, manifest: Path, config_commit: str) -> None:
         REF.fullmatch(config_commit) is not None,
         'Missing frozen config source revision',
     )
-    data = json.loads(manifest.read_bytes())
-    expected_manifest = json.loads((ROOT / 'manifest.json').read_bytes())
-    expected_manifest['format'] = 'seer-portrait-corrections'
-    expected_manifest['version'] = 1
-    for row in expected_manifest['corrections']:
-        row['replacement']['path'] = f'portrait-{row["id"]}.png'
+    identity = manifest_identity(manifest)
+    entries = identity['entries']
     require(
-        data == expected_manifest, 'Released manifest differs from reviewed Git rules'
+        CONFIG.fullmatch(identity['config']) is not None,
+        'Invalid snapshot config version',
     )
-    rows = data['corrections']
+    rules = reviewed_rules()
+    require(
+        set(map(int, entries)) == set(rules),
+        'Published snapshot does not cover exactly the reviewed display IDs',
+    )
+    for key, entry in entries.items():
+        ident = int(key)
+        rule = rules[ident]
+        require(entry['rule'] == rule['replacement']['type'], f'Rule mismatch: {ident}')
+        require(
+            entry['pixels_sha256'] == rule['replacement']['pixels_sha256'],
+            f'Replacement pixels drifted from the reviewed rule: {ident}',
+        )
+        source_id = rule['replacement'].get('source_id')
+        donor = entry.get('donor')
+        if source_id is not None:
+            require(
+                type(donor) is dict and donor.get('id') == source_id,
+                f'Donor identity drifted from the reviewed rule: {ident}',
+            )
+        else:
+            require(
+                type(donor) is dict and donor.get('id') == 70,
+                f'Legacy shared-model donor drifted from the reviewed rule: {ident}',
+            )
     with sqlite3.connect(f'{database.resolve().as_uri()}?mode=ro', uri=True) as conn:
         metadata = dict(conn.execute('SELECT key, value FROM seerapi_metadata'))
-        originals = dict(
+        rows = dict(
             conn.execute(
                 'SELECT asset_key, source FROM render_asset_manifest '
                 "WHERE asset_kind = 'pet_body' AND available = 1"
             )
         )
-    if not rows:
-        return  # Explicit retirement has no substitutions to apply.
-    raw_config = f'https://raw.githubusercontent.com/Murmansk-Seer/config-sources/{config_commit}/unity'
+        embedded = {
+            int(display): (sha, pixels)
+            for display, sha, pixels in conn.execute(
+                'SELECT display_id, replacement_sha256, replacement_pixels_sha256 '
+                'FROM pet_portrait_correction'
+            )
+        }
+    require(
+        metadata.get('portrait_asset_revision') == identity['revision']
+        and metadata.get('portrait_asset_manifest_sha256') == identity['sha256'],
+        'Database does not embed the published snapshot identity',
+    )
+    require(
+        metadata.get('config_package_version') == identity['config'],
+        'Snapshot config does not match the database',
+    )
+    require(
+        embedded
+        == {
+            int(key): (entry['sha256'], entry['pixels_sha256'])
+            for key, entry in entries.items()
+        },
+        'Database correction rows differ from the manifest',
+    )
+    for key, entry in entries.items():
+        source = rows.get(key)
+        if source is not None:
+            require(
+                source
+                == f'{REPOSITORY}@{identity["revision"]}:{entry["path"]}#blob:{entry["blob_sha1"]}',
+                f'Render asset row does not point at the snapshot: {key}',
+            )
+    raw_config = (
+        'https://raw.githubusercontent.com/Murmansk-Seer/config-sources/'
+        f'{config_commit}/unity'
+    )
     version = download(f'{raw_config}/.version').decode('ascii').strip()
     require(
-        version == metadata['config_package_version'],
-        'Config snapshot does not match v5',
+        version == identity['config'], 'Config snapshot does not match the v5 database'
     )
-    monsters = json.loads(download(f'{raw_config}/monsters.json'))['monsters'][
-        'monster'
-    ]
-    check_aliases(rows, {x['id']: x.get('real_id') or x['id'] for x in monsters})
-    reference = data['reference_manifests']
-    before = parse_package_manifest(
-        package('DefaultPackage', reference['DefaultPackage'])
-    )
-    current = parse_package_manifest(
-        package('DefaultPackage', metadata['effect_icon_unity_package_version'])
-    )
-    for asset in GEOMETRY:
-        require(
-            current.assets[asset].file_hash == before.assets[asset].file_hash,
-            f'Official camera or placement changed: {asset}',
-        )
-    model_version = (
-        download(
-            f'{OFFICIAL}/PetAnimPackage/PackageManifest_PetAnimPackage.version?t={time_ns()}'
-        )
-        .decode('ascii')
-        .strip()
-    )
-    models = model_dependencies(
-        package('PetAnimPackage', model_version),
-        {row['official_model']['asset'] for row in rows},
-    )
-    revisions = {
-        source_revision(originals[str(row['id'])], row['id'])
-        for row in rows
-        if str(row['id']) in originals
-    }
-    for row in rows:
-        ident = row['id']
-        expected = row['apply_if']
-        require(
-            models.get(row['official_model']['asset'])
-            == expected['model_bundle_hashes'],
-            f'Official model bundle changed: {ident}',
-        )
-        original = current.assets[f'{BODY}{ident}.png']
-        require(
-            original.file_hash == expected['official_portrait_bundle_hash'],
-            f'Official portrait bundle changed; re-audit {ident} before publishing',
-        )
-        source = originals.get(str(ident))
-        if source:
-            revision = source_revision(source, ident)
-        else:
-            require(
-                row['replacement']['type'] == 'official_legacy_shared_model'
-                and len(revisions) == 1,
-                f'Ambiguous or missing official portrait provenance: {ident}',
+    for key, entry in entries.items():
+        ident = int(key)
+        rule = rules[ident]
+        original = download(
+            RAW.format(
+                repository=REPOSITORY, ref=identity['base_revision'], path=entry['path']
             )
-            revision = next(iter(revisions))
-        raw = download(
-            f'https://raw.githubusercontent.com/{MIRROR}/{revision}'
-            f'/newseer/assets/art/ui/assets/pet/body/{ident}.png'
         )
-        if source:
-            blob = hashlib.sha1(f'blob {len(raw)}\0'.encode() + raw).hexdigest()
-            require(source.endswith(f'#blob:{blob}'), f'Git blob mismatch: {ident}')
-        with Image.open(BytesIO(raw)) as img:
-            pixels = digest(img.convert('RGBA').tobytes())
         require(
-            pixels == expected['official_portrait_pixels_sha256'],
-            f'Official pixels changed; re-audit {ident} before publishing',
+            rgba_sha256(original, f'{ident}@base')
+            == rule['apply_if']['official_portrait_pixels_sha256'],
+            f'Official portrait pixels changed; re-audit {ident} before republishing',
+        )
+        corrected = download(
+            RAW.format(
+                repository=REPOSITORY, ref=identity['revision'], path=entry['path']
+            )
+        )
+        require(
+            sha256(corrected) == entry['sha256'],
+            f'Published portrait bytes differ from the manifest: {ident}',
+        )
+        require(
+            rgba_sha256(corrected, f'{ident}@snapshot') == entry['pixels_sha256'],
+            f'Published portrait pixels differ from the manifest: {ident}',
         )
