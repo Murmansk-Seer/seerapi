@@ -64,6 +64,7 @@ class PortraitEntry:
     sha256: str
     pixels_sha256: str
     rule: str
+    fallback_urls: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,6 +145,14 @@ class PortraitSnapshot:
                 raise PortraitSnapshotError(
                     f'entry {display_id} has invalid pixels sha256'
                 )
+            fallback_urls = raw_entry.get('fallback_urls', [])
+            if not isinstance(fallback_urls, list) or not all(
+                isinstance(url, str) and url.startswith('https://')
+                for url in fallback_urls
+            ):
+                raise PortraitSnapshotError(
+                    f'entry {display_id} has invalid fallback URLs'
+                )
             entries.append(
                 PortraitEntry(
                     display_id=display_id,
@@ -152,6 +161,7 @@ class PortraitSnapshot:
                     sha256=sha256,
                     pixels_sha256=pixels_sha256,
                     rule=str(raw_entry.get('rule', '')),
+                    fallback_urls=tuple(fallback_urls),
                 )
             )
         return cls(
@@ -417,6 +427,20 @@ def apply_snapshot(
                 ('portrait_asset_revision', snapshot.revision),
                 ('portrait_asset_base_revision', snapshot.base_revision),
                 ('portrait_asset_config', snapshot.config),
+                (
+                    'render_asset_fallback_urls',
+                    json.dumps(
+                        {
+                            PET_BODY_KIND: {
+                                entry.display_id: entry.fallback_urls
+                                for entry in snapshot.entries
+                                if entry.fallback_urls
+                            }
+                        },
+                        separators=(',', ':'),
+                        sort_keys=True,
+                    ),
+                ),
             ],
         )
     return ApplyResult(
