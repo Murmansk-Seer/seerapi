@@ -28,7 +28,7 @@ def load_rules(payload: bytes, expected_sha256: str) -> dict[int, Rule]:
     ):
         raise ValueError('Unsupported portrait mapping format')
     rows = manifest['rows']
-    if not isinstance(rows, list) or not 0 < len(rows) <= 1024:
+    if not isinstance(rows, list) or len(rows) > 1024:
         raise ValueError('Invalid portrait mapping row count')
     rules = {}
     for row in rows:

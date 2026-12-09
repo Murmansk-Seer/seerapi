@@ -14,7 +14,13 @@ INDEX_NAME = 'seer-supplement-index.json'
 
 
 def build_index(
-    database: Path, sha256: str, manifest: Path | None, supplement: Path, base_url: str
+    database: Path,
+    sha256: str,
+    manifest: Path | None,
+    supplement: Path,
+    base_url: str,
+    *,
+    mapping_index: Path | None = None,
 ) -> bytes:
     version = database_version(database, sha256)
     require(supplement.stat().st_size <= LIMIT, 'Oversized pet supplement')
@@ -113,15 +119,27 @@ def build_index(
             }
             for row in corrections
         )
+    publication = {'database_sha256': sha256, 'config_package_version': version}
+    discovery = {}
+    if mapping_index is not None:
+        mapping = json.loads(mapping_index.read_bytes())
+        require(
+            mapping['publication'] == publication, 'Mixed portrait discovery generation'
+        )
+        discovery['portrait_mapping'] = {
+            'index_url': f'{base_url}/portrait-mapping-index.json',
+            'rules_url': f'{base_url}/portrait-mappings.json',
+            'verified_url': f'{base_url}/seerapi-data-verified.sha256',
+            'sha256': mapping['mapping']['sha256'],
+            'row_count': mapping['mapping']['row_count'],
+        }
     return (
         json.dumps(
             {
                 'format': 'seer-supplement-index',
                 'version': 1,
-                'publication': {
-                    'database_sha256': sha256,
-                    'config_package_version': version,
-                },
+                'publication': publication,
+                **discovery,
                 'items': items,
             },
             indent=2,
@@ -138,6 +156,7 @@ def main() -> None:
     parser.add_argument('supplement', type=Path)
     parser.add_argument('base_url')
     parser.add_argument('output', type=Path)
+    parser.add_argument('--mapping-index', type=Path)
     args = parser.parse_args()
     args.output.write_bytes(
         build_index(
@@ -146,6 +165,7 @@ def main() -> None:
             None if args.manifest == '-' else Path(args.manifest),
             args.supplement,
             args.base_url,
+            mapping_index=args.mapping_index,
         )
     )
 
