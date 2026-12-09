@@ -960,9 +960,10 @@ jobs:
         run: |
           set -euo pipefail
           work="${RUNNER_TEMP}/portrait-mapping-publication"
+          mapping_path=patches/portrait-mappings/candidate.json
+          mapping_sha="$(git show "HEAD:$mapping_path" | sha256sum | cut -d' ' -f1)"
           python patches/portrait-mappings/build_mapping_publication.py \
-            seerapi-data.sqlite patches/portrait-mappings/candidate.json \
-            bf2c33bdc5dab4b5359c70a6cdd42eeef14824d9687ec5f8beb412bd9d7096a7 \
+            seerapi-data.sqlite "$mapping_path" "$mapping_sha" \
             "$work"
           mv "$work/seerapi-data.sqlite" seerapi-data.sqlite
           cp "$work/portrait-mappings.json" "$work/portrait-mapping-index.json" .
@@ -979,7 +980,7 @@ jobs:
             seerapi-data.sqlite "$database_sha" - \
             patches/portrait-corrections/jiuqing_supplement.json \
             "https://github.com/$GITHUB_REPOSITORY/releases/download/seerapi-data-latest" \
-            seer-supplement-index.json
+            seer-supplement-index.json --mapping-index portrait-mapping-index.json
 
       - name: Upload to Release
         id: upload_release
