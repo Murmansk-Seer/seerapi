@@ -1,4 +1,4 @@
-name: Build SeerAPI Data DB
+﻿name: Build SeerAPI Data DB
 
 on:
   repository_dispatch:
@@ -765,19 +765,87 @@ jobs:
             --mount-repository "${GITHUB_REPOSITORY}" \
             --mount-revision "${{ steps.mount_assets.outputs.revision }}"
 
-      - name: Verify and embed corrected portraits
+      - name: Resolve corrected portrait snapshot
+        id: portrait_snapshot
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          CONFIG_SOURCE_COMMIT: ${{ needs.plan.outputs.config_source }}
-        shell: bash
         run: |
           set -euo pipefail
-          work="${RUNNER_TEMP}/v5-effective-portraits"
+          repository="Murmansk-Seer/seer-unity-assets"
+          work="${RUNNER_TEMP}/corrected-portraits"
           mkdir -p "$work"
-          gh release download seerapi-data-v5 --repo "$GITHUB_REPOSITORY" --dir "$work" \
-            --pattern portrait-corrections-manifest.json --pattern 'portrait-[0-9]*.png'
-          PYTHONPATH=scripts python patches/portrait-corrections/embed.py seerapi-data.sqlite \
-            "$work/portrait-corrections-manifest.json" "$CONFIG_SOURCE_COMMIT"
+          refs="$(git ls-remote "https://github.com/${repository}.git" refs/heads/portrait-corrected 'refs/tags/portrait-corrected-*')"
+          branch_sha="$(awk '$2=="refs/heads/portrait-corrected"{print $1}' <<<"${refs}")"
+          if [ -z "${branch_sha}" ]; then
+            echo "::error::Asset repository has no portrait-corrected snapshot branch; refusing to publish uncorrected portraits." >&2
+            exit 1
+          fi
+          tag="$(awk -v sha="${branch_sha}" '$1==sha && $2 ~ /^refs\/tags\/portrait-corrected-/{sub("refs/tags/","",$2); print $2}' <<<"${refs}" | sort | head -n1)"
+          if [ -z "${tag}" ]; then
+            echo "::error::portrait-corrected head ${branch_sha} is not tagged; refusing an unpinned snapshot." >&2
+            exit 1
+          fi
+          curl -fsSL --retry 3 --retry-delay 2 \
+            "https://raw.githubusercontent.com/${repository}/${branch_sha}/portrait-assets.json" \
+            --output "$work/portrait-assets.json"
+          python - "$work/portrait-assets.json" "$branch_sha" "$tag" "$work/portrait-assets-release.json" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          source, revision, ref, target = sys.argv[1:5]
+          payload = json.loads(Path(source).read_text(encoding="utf-8"))
+          if payload.get("format") != "seer-portrait-assets/1":
+              raise SystemExit("corrected portrait snapshot has an unknown format")
+          snapshot = payload.setdefault("snapshot", {})
+          if snapshot.get("repository") not in (None, "Murmansk-Seer/seer-unity-assets"):
+              raise SystemExit("corrected portrait snapshot names an unexpected repository")
+          snapshot["repository"] = "Murmansk-Seer/seer-unity-assets"
+          snapshot["ref"] = ref
+          snapshot["revision"] = revision
+          base = payload.get("source", {}).get("base_revision")
+          if not isinstance(base, str) or len(base) != 40 or base == revision:
+              raise SystemExit("corrected portrait snapshot has an invalid base revision")
+          entries = payload.get("entries") or {}
+          if not entries:
+              raise SystemExit("corrected portrait snapshot has no entries")
+          Path(target).write_text(
+              json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+              encoding="utf-8",
+          )
+          print(f"Resolved {len(entries)} corrected portraits from Murmansk-Seer/seer-unity-assets@{revision} ({ref})")
+          PY
+          echo "revision=${branch_sha}" >> "$GITHUB_OUTPUT"
+          echo "ref=${tag}" >> "$GITHUB_OUTPUT"
+          echo "manifest=$work/portrait-assets.json" >> "$GITHUB_OUTPUT"
+          echo "release_manifest=$work/portrait-assets-release.json" >> "$GITHUB_OUTPUT"
+
+      - name: Read back corrected portraits from public mirrors
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          work="${RUNNER_TEMP}/corrected-portraits"
+          python scripts/verify_portrait_snapshot.py \
+            --manifest "$work/portrait-assets.json" \
+            --revision "${{ steps.portrait_snapshot.outputs.revision }}" \
+            --ref "${{ steps.portrait_snapshot.outputs.ref }}" \
+            --json-report "$work/portrait-readback.json"
+
+      - name: Bind corrected portrait revision into the database
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          work="${RUNNER_TEMP}/corrected-portraits"
+          python scripts/apply_portrait_snapshot.py \
+            --database seerapi-data.sqlite \
+            --manifest "$work/portrait-assets.json" \
+            --revision "${{ steps.portrait_snapshot.outputs.revision }}" \
+            --ref "${{ steps.portrait_snapshot.outputs.ref }}" \
+            --verify-remote \
+            --json-report "$work/portrait-apply.json"
 
       - name: Validate final release contract
         id: source_quality
@@ -915,15 +983,15 @@ jobs:
           def cell(value: object) -> str:
               return str(value).replace("\n", " ").replace("\r", " ").replace("|", "\\|")[:180]
 
-          lines = ["# 资源解析报告", "", "## 魂印图标", ""]
+          lines = ["# 璧勬簮瑙ｆ瀽鎶ュ憡", "", "## 榄傚嵃鍥炬爣", ""]
           if not soulmark_rows:
-              lines.append("本次所有已验证魂印图标均已生成可用 PNG。")
+              lines.append("鏈鎵€鏈夊凡楠岃瘉榄傚嵃鍥炬爣鍧囧凡鐢熸垚鍙敤 PNG銆?)
           else:
               lines.extend(
                   [
-                      f"本次有 {len(soulmark_rows)} 条精灵/魂印映射未生成 PNG。",
+                      f"鏈鏈?{len(soulmark_rows)} 鏉＄簿鐏?榄傚嵃鏄犲皠鏈敓鎴?PNG銆?,
                       "",
-                      "| 图标 | 精灵 | 魂印 | 效果 | 原因 | 详情 |",
+                      "| 鍥炬爣 | 绮剧伒 | 榄傚嵃 | 鏁堟灉 | 鍘熷洜 | 璇︽儏 |",
                       "| --- | --- | --- | --- | --- | --- |",
                   ]
               )
@@ -937,15 +1005,15 @@ jobs:
                   asset_error,
                   png_error,
               ) in soulmark_rows:
-                  cause = "官方资源不可用" if int(asset_status) != 200 else "FFDec 未生成有效 PNG"
+                  cause = "瀹樻柟璧勬簮涓嶅彲鐢? if int(asset_status) != 200 else "FFDec 鏈敓鎴愭湁鏁?PNG"
                   detail = (
                       asset_error
                       or (
-                          f"官方返回 HTTP {asset_status}"
+                          f"瀹樻柟杩斿洖 HTTP {asset_status}"
                           if int(asset_status) != 200
                           else png_error
                       )
-                      or "未提供错误详情"
+                      or "鏈彁渚涢敊璇鎯?
                   )
                   lines.append(
                       "| {icon_id} | {pet_name} ({pet_id}) | {soulmark_id} | {effect_id} | {cause} | {detail} |".format(
@@ -959,15 +1027,15 @@ jobs:
                       )
                   )
 
-          lines.extend(["", "## 经典皮肤图片", ""])
+          lines.extend(["", "## 缁忓吀鐨偆鍥剧墖", ""])
           if not skin_rows:
-              lines.append("本次所有经典皮肤头像与立绘均已确认或完成可信来源回溯。")
+              lines.append("鏈鎵€鏈夌粡鍏哥毊鑲ゅご鍍忎笌绔嬬粯鍧囧凡纭鎴栧畬鎴愬彲淇℃潵婧愬洖婧€?)
           else:
               lines.extend(
                   [
-                      f"本次有 {len(skin_rows)} 个经典皮肤图片资源未能确认。",
+                      f"鏈鏈?{len(skin_rows)} 涓粡鍏哥毊鑲ゅ浘鐗囪祫婧愭湭鑳界‘璁ゃ€?,
                       "",
-                      "| 皮肤 | 原始资源 | 头像 | 立绘 | 回溯来源精灵 |",
+                      "| 鐨偆 | 鍘熷璧勬簮 | 澶村儚 | 绔嬬粯 | 鍥炴函鏉ユ簮绮剧伒 |",
                       "| --- | --- | --- | --- | --- |",
                   ]
               )
@@ -997,12 +1065,19 @@ jobs:
         run: |
           set -euo pipefail
           read -r database_sha _ < seerapi-data.sqlite.sha256
-          work="${RUNNER_TEMP}/v5-effective-portraits"
           PYTHONPATH=scripts python patches/portrait-corrections/supplement_index.py \
-            seerapi-data.sqlite "$database_sha" "$work/portrait-corrections-manifest.json" \
+            seerapi-data.sqlite "$database_sha" "${{ steps.portrait_snapshot.outputs.release_manifest }}" \
             patches/portrait-corrections/jiuqing_supplement.json \
             "https://github.com/$GITHUB_REPOSITORY/releases/download/seerapi-data-v5" \
             seer-supplement-index.json
+
+      - name: Stage corrected portrait publication evidence
+        run: |
+          set -euo pipefail
+          mkdir -p portrait-release
+          cp "${{ steps.portrait_snapshot.outputs.release_manifest }}" portrait-release/portrait-assets.json
+          cp "${RUNNER_TEMP}/corrected-portraits/portrait-readback.json" portrait-release/portrait-readback.json
+          cp "${RUNNER_TEMP}/corrected-portraits/portrait-apply.json" portrait-release/portrait-apply.json
 
       - name: Upload to Release
         id: upload_release
@@ -1028,11 +1103,14 @@ jobs:
             Source ConfigPackage manifest sha256: ${{ needs.plan.outputs.remote_config_package_manifest_sha }}
 
             Official cost time anomalies: ${{ steps.source_quality.outputs.peak_time_anomaly_count }}
-            官方 cost 日期原值完整保留；若存在上述异常，对应配额时间区间不可信，未推算或修造日期。
+            瀹樻柟 cost 鏃ユ湡鍘熷€煎畬鏁翠繚鐣欙紱鑻ュ瓨鍦ㄤ笂杩板紓甯革紝瀵瑰簲閰嶉鏃堕棿鍖洪棿涓嶅彲淇★紝鏈帹绠楁垨淇€犳棩鏈熴€?
           files: |
             seerapi-data.sqlite
             seerapi-data.sqlite.sha256
             seer-supplement-index.json
+            portrait-release/portrait-assets.json
+            portrait-release/portrait-readback.json
+            portrait-release/portrait-apply.json
             patches/portrait-corrections/jiuqing_supplement.json
             effect-icon-render-report.md
 
@@ -1048,8 +1126,14 @@ jobs:
             --pattern 'seerapi-data.sqlite*' --dir "$directory" --clobber
           gh release download seerapi-data-v5 --repo "$GITHUB_REPOSITORY" --dir "$directory" \
             --pattern seer-supplement-index.json --pattern jiuqing_supplement.json
+          gh release download seerapi-data-v5 --repo "$GITHUB_REPOSITORY" --dir "$directory" \
+            --pattern portrait-assets.json --pattern portrait-readback.json --pattern portrait-apply.json
           cmp seer-supplement-index.json "$directory/seer-supplement-index.json"
           cmp patches/portrait-corrections/jiuqing_supplement.json "$directory/jiuqing_supplement.json"
+          cmp portrait-release/portrait-assets.json "$directory/portrait-assets.json"
+          python scripts/verify_portrait_snapshot.py \
+            --manifest portrait-release/portrait-assets.json \
+            --json-report "${RUNNER_TEMP}/published-portrait-readback.json"
           cmp seerapi-data.sqlite.sha256 "$directory/seerapi-data.sqlite.sha256"
           (cd "$directory" && sha256sum --check seerapi-data.sqlite.sha256)
           python scripts/release_contract.py --database "$directory/seerapi-data.sqlite" \
@@ -1116,7 +1200,7 @@ jobs:
   result:
     if: ${{ always() }}
     needs: report
-    name: ${{ needs.report.outputs.label || '失败 · 状态报告未完成' }}
+    name: ${{ needs.report.outputs.label || '澶辫触 路 鐘舵€佹姤鍛婃湭瀹屾垚' }}
     runs-on: ubuntu-latest
     steps:
       - env:
