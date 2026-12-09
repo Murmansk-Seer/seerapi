@@ -66,6 +66,9 @@ jobs:
       - name: Run pytest
         run: uv run pytest packages/seerapi-models/tests packages/seerapi-python/tests packages/solaris/tests -v
 
+      - name: Check portrait endpoint behavior
+        run: uv run python -m unittest discover -s patches/portrait-mappings
+
       - name: Check database publication provenance regressions
         run: >-
           uv run python -m pytest
