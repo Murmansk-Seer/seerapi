@@ -1006,6 +1006,13 @@ jobs:
 
             Official cost time anomalies: ${{ steps.source_quality.outputs.peak_time_anomaly_count }}
             官方 cost 日期原值完整保留；若存在上述异常，对应配额时间区间不可信，未推算或修造日期。
+
+            ### 立绘映射
+
+            通过 portrait-mapping-index.json 和 portrait-mappings.json 提供按展示 ID 查找的修正规则。
+            也可从 [api-data Pages](https://murmansk-seer.github.io/api-data/v1/data/portrait-mapping-index.json) 获取映射索引。
+            旧 portrait-corrections-index.json、portrait-corrections-manifest.json、portrait-<展示ID>.png 下载地址
+            和 SQLite 的 pet_portrait_correction 已退役。九青 4543 资料仍通过 seer-supplement-index.json 提供。
           files: |
             seerapi-data.sqlite
             seerapi-data.sqlite.sha256
