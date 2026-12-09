@@ -29,6 +29,7 @@ jobs:
       STAGING_DIR: ${{ runner.temp }}/portrait-staging
       STAMPED_DIR: ${{ runner.temp }}/portrait-stamped
       REPORT_PATH: ${{ runner.temp }}/portrait-snapshot-report.json
+      BASE_REVISION: ${{ inputs.base_revision }}
       CONFIG_PACKAGE_BASE_URL: https://newseer.61.com/Assets/StandaloneWindows64/ConfigPackage/
     steps:
       - name: Checkout
@@ -59,22 +60,17 @@ jobs:
       - name: Clone pinned asset tree
         run: |
           set -euo pipefail
+          [[ "${BASE_REVISION}" =~ ^[0-9a-f]{40}$ ]]
           git clone --filter=blob:none --no-checkout \
             https://github.com/Murmansk-Seer/seer-unity-assets.git "${ASSETS_DIR}"
-          git -C "${ASSETS_DIR}" fetch --depth 1 origin "${{ inputs.base_revision }}"
-          git -C "${ASSETS_DIR}" checkout --detach "${{ inputs.base_revision }}"
-          observed="$(git -C "${ASSETS_DIR}" rev-parse HEAD)"
-          if [ "${observed}" != "${{ inputs.base_revision }}" ]; then
-            echo "::error::Asset checkout ${observed} does not match the pinned base revision."
-            exit 1
-          fi
+          git -C "${ASSETS_DIR}" fetch --depth 1 origin "${BASE_REVISION}"
 
       - name: Materialize corrected portrait staging
         run: |
           set -euo pipefail
           python patches/portrait-corrections/materialize.py \
             --assets "${ASSETS_DIR}" \
-            --revision "${{ inputs.base_revision }}" \
+            --revision "${BASE_REVISION}" \
             --output "${STAGING_DIR}" \
             --config "${{ steps.config.outputs.version }}"
 
@@ -89,9 +85,13 @@ jobs:
           config = manifest.get("source", {}).get("config")
           if config != sys.argv[2]:
               sys.exit(f"materialized config {config} does not match {sys.argv[2]}")
+          with open(sys.argv[1].replace("portrait-assets.json", "report.json"), encoding="utf-8") as stream:
+              report = json.load(stream)
+          if report["counts"]["skipped"]:
+              sys.exit("Some portrait rules could not be verified; refusing to publish")
           PY
           remote_main="$(git ls-remote https://github.com/Murmansk-Seer/seer-unity-assets.git refs/heads/main | awk '{print $1}')"
-          if [ "${remote_main}" != "${{ inputs.base_revision }}" ]; then
+          if [ "${remote_main}" != "${BASE_REVISION}" ]; then
             echo "::error::Asset fork main moved to ${remote_main}; rebase the staging before publishing."
             exit 1
           fi
@@ -100,9 +100,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SEERAPI_ASSET_TOKEN: ${{ secrets.SEERAPI_ASSET_TOKEN }}
+          REQUESTED_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          tag="${{ inputs.tag }}"
+          tag="${REQUESTED_TAG}"
           if [ -z "${tag}" ]; then
             tag="portrait-corrected-${{ steps.config.outputs.version }}"
           fi
@@ -115,7 +116,7 @@ jobs:
           python patches/portrait-corrections/snapshot.py \
             --staging "${STAGING_DIR}" \
             --assets-repository "${ASSETS_DIR}" \
-            --base-revision "${{ inputs.base_revision }}" \
+            --base-revision "${BASE_REVISION}" \
             --branch portrait-corrected \
             --tag "${tag}" \
             --report "${REPORT_PATH}" \

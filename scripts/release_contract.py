@@ -22,8 +22,6 @@ from seerapi_models.somua_source import validate_somua_source
 from seerapi_models.source_reference import validate_unresolved_pet_references
 from solaris.utils import parse_unity_datetime
 
-SCHEMA_CONTRACT_VERSION = '5'
-SCHEMA_CONTRACT_VERSION_KEY = 'seerapi_schema_contract_version'
 SCHEMA_TABLES_KEY = 'seerapi_schema_tables'
 SCHEMA_FINGERPRINT_KEY = 'seerapi_schema_fingerprint'
 
@@ -79,7 +77,7 @@ GENERATED_RELEASE_TABLES = frozenset(
 
 
 def required_release_tables() -> frozenset[str]:
-    """Return the complete producer-owned schema required by contract v5."""
+    """Return the complete producer-owned schema required by the current runtime feed."""
 
     return frozenset(SQLModel.metadata.tables) | GENERATED_RELEASE_TABLES
 
@@ -144,16 +142,9 @@ def finalize_release_contract(database: Path) -> tuple[str, ...]:
             'SELECT 1 FROM pet_special_effect WHERE display_in_pet_info IS NULL OR display_in_pet_info NOT IN (0,1) LIMIT 1'
         ).fetchone():
             raise ValueError('invalid pet_special_effect.display_in_pet_info flag')
-        version = connection.execute(
-            'SELECT value FROM seerapi_metadata WHERE key = ?',
-            (SCHEMA_CONTRACT_VERSION_KEY,),
-        ).fetchone()
-        if version != (SCHEMA_CONTRACT_VERSION,):
-            actual = None if version is None else version[0]
-            raise ValueError(
-                'release schema contract version mismatch: '
-                f'expected {SCHEMA_CONTRACT_VERSION!r}, got {actual!r}'
-            )
+        connection.execute(
+            "DELETE FROM seerapi_metadata WHERE key = 'seerapi_schema_contract_version'"
+        )
         fingerprint = schema_fingerprint(connection, tables)
         metadata = (
             (SCHEMA_TABLES_KEY, json.dumps(tables, separators=(',', ':'))),

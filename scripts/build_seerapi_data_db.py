@@ -300,8 +300,6 @@ CONFIG_TEXT_ASSETS = {
     AUTOCARD_SEASON_EFFECT_BYTES_NAME,
     AUTOCARD_CHIP_BYTES_NAME,
 }
-SEERAPI_SCHEMA_CONTRACT_VERSION = '5'
-SEERAPI_SCHEMA_CONTRACT_VERSION_KEY = 'seerapi_schema_contract_version'
 RENDER_ASSET_MANIFEST_CONTRACT_VERSION = '3'
 RENDER_ASSET_MANIFEST_CONTRACT_VERSION_KEY = 'render_asset_manifest_contract_version'
 RENDER_ASSET_MANIFEST_REVISION_KEY = 'render_asset_manifest_revision'
@@ -554,8 +552,6 @@ def _release_publication_context() -> ReleasePublicationContext:
         render_asset_manifest_config=RENDER_ASSET_MANIFEST_CONFIG,
         effect_icon_cache_version=EFFECT_ICON_PNG_CACHE_VERSION,
         metadata_context=ReleaseMetadataContext(
-            schema_contract_version_key=SEERAPI_SCHEMA_CONTRACT_VERSION_KEY,
-            schema_contract_version=SEERAPI_SCHEMA_CONTRACT_VERSION,
             upstream_seerapi_url=UPSTREAM_SEERAPI_URL,
             config_package_base_url=CONFIG_PACKAGE_BASE_URL,
             effect_icon_asset_base_url=EFFECT_ICON_ASSET_BASE_URL,

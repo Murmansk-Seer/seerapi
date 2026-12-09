@@ -116,7 +116,9 @@ def test_rejects_manifest_pixels_that_do_not_match_bytes() -> None:
     corrected = _png((1, 2, 3, 255), (2, 2))
     official = _png((0, 0, 0, 255), (2, 2))
     payload = _payload(corrected, official)
-    payload['entries']['1289']['pixels_sha256'] = '0' * 64
+    entries = payload['entries']
+    assert isinstance(entries, dict)
+    entries['1289']['pixels_sha256'] = '0' * 64
     snapshot = verifier.PortraitSnapshot.from_payload(payload)
     mapping = _mirror_map(snapshot, corrected, official)
 

@@ -1,4 +1,4 @@
-"""Keep the v5 checkpoint separate and reject incompatible release snapshots."""
+"""Keep the current checkpoint separate and reject incompatible release snapshots."""
 
 import argparse
 import hashlib
@@ -17,11 +17,6 @@ def verify(path: Path) -> None:
     with sqlite3.connect(f'{path.resolve().as_uri()}?mode=ro', uri=True) as conn:
         if conn.execute('PRAGMA quick_check').fetchone() != ('ok',):
             raise ValueError('invalid snapshot')
-        row = conn.execute(
-            "SELECT value FROM seerapi_metadata WHERE key='seerapi_schema_contract_version'"
-        ).fetchone()
-        if row != ('5',):
-            raise ValueError(f'incompatible snapshot contract: {row!r}')
         metadata = dict(conn.execute('SELECT key, value FROM seerapi_metadata'))
         tables = tuple(
             row[0]
@@ -40,7 +35,7 @@ def verify(path: Path) -> None:
             or metadata.get('seerapi_schema_fingerprint')
             != schema_fingerprint(conn, tables)
         ):
-            raise ValueError('v5 snapshot schema manifest mismatch')
+            raise ValueError('snapshot schema manifest mismatch')
         required_columns = {
             'pet_special_effect': {'pet_id', 'effect_key', 'display_in_pet_info'},
             'pet_special_effect_icon': {
@@ -61,7 +56,7 @@ def verify(path: Path) -> None:
                 column[1] for column in conn.execute(f'PRAGMA table_info({table})')
             }
             if not required <= columns:
-                raise ValueError(f'v5 snapshot missing required columns: {table}')
+                raise ValueError(f'snapshot missing required columns: {table}')
 
 
 def select(root: Path, saved: Path) -> None:
@@ -69,9 +64,9 @@ def select(root: Path, saved: Path) -> None:
         raise ValueError('checkpoint already selected')
     root.mkdir(exist_ok=True)
     root.rename(saved)
-    namespace = saved / 'v5'
+    namespace = saved / 'current'
     if namespace.exists() and not namespace.is_dir():
-        raise ValueError('invalid v5 checkpoint namespace')
+        raise ValueError('invalid current checkpoint namespace')
     if namespace.is_dir():
         shutil.copytree(namespace, root)
     else:
@@ -83,9 +78,9 @@ def select(root: Path, saved: Path) -> None:
 
 
 def merge(root: Path, saved: Path) -> None:
-    if not saved.is_dir() or (root / 'v5').exists():
+    if not saved.is_dir() or (root / 'current').exists():
         raise ValueError('invalid selected checkpoint')
-    namespace = saved / 'v5'
+    namespace = saved / 'current'
     if namespace.exists():
         shutil.rmtree(namespace)
     root.rename(namespace)
@@ -93,7 +88,7 @@ def merge(root: Path, saved: Path) -> None:
 
 
 def download_previous(path: Path, repository: str) -> None:
-    tag = 'seerapi-data-v5'
+    tag = 'seerapi-data-latest'
     result = subprocess.run(
         ['gh', 'api', f'repos/{repository}/releases/tags/{tag}'],
         capture_output=True,
@@ -104,16 +99,16 @@ def download_previous(path: Path, repository: str) -> None:
         if 'HTTP 404' in result.stderr:
             path.unlink(missing_ok=True)
             return
-        raise RuntimeError(f'cannot inspect v5 release: {result.stderr}')
+        raise RuntimeError(f'cannot inspect current release: {result.stderr}')
     names = {item['name'] for item in json.loads(result.stdout)['assets']}
     required = {
         'seerapi-data.sqlite',
         'seerapi-data.sqlite.sha256',
-        'seerapi-v5-verified.sha256',
+        'seerapi-data-verified.sha256',
     }
     if not required <= names:
         raise ValueError(
-            'v5 release exists but its data, checksum or verification is missing'
+            'current release exists but its data, checksum or verification is missing'
         )
     with tempfile.TemporaryDirectory() as directory:
         subprocess.run(
@@ -127,7 +122,7 @@ def download_previous(path: Path, repository: str) -> None:
                 '--pattern',
                 'seerapi-data.sqlite*',
                 '--pattern',
-                'seerapi-v5-verified.sha256',
+                'seerapi-data-verified.sha256',
                 '--dir',
                 directory,
             ],
@@ -135,13 +130,13 @@ def download_previous(path: Path, repository: str) -> None:
         )
         database = Path(directory) / 'seerapi-data.sqlite'
         manifest = (Path(directory) / 'seerapi-data.sqlite.sha256').read_bytes()
-        verified = (Path(directory) / 'seerapi-v5-verified.sha256').read_bytes()
+        verified = (Path(directory) / 'seerapi-data-verified.sha256').read_bytes()
         if manifest != verified:
-            raise ValueError('v5 published database is not the last verified release')
+            raise ValueError('published database is not the last verified release')
         checksum = manifest.decode('ascii').split()
         digest = hashlib.sha256(database.read_bytes()).hexdigest()
         if len(checksum) != 2 or checksum != [digest, 'seerapi-data.sqlite']:
-            raise ValueError('v5 release checksum mismatch')
+            raise ValueError('current release checksum mismatch')
         verify(database)
         shutil.copyfile(database, path)
 
@@ -160,7 +155,7 @@ def main() -> None:
             download_previous(args.snapshot, os.environ['GITHUB_REPOSITORY'])
     else:
         root = Path('.build-state')
-        saved = Path(os.environ['RUNNER_TEMP']) / 'seerapi-v5-checkpoint'
+        saved = Path(os.environ['RUNNER_TEMP']) / 'seerapi-current-checkpoint'
         (select if args.operation == 'select' else merge)(root, saved)
 
 

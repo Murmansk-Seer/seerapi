@@ -4,6 +4,7 @@ import subprocess
 
 import pytest
 
+from scripts import release_current_state
 from scripts import release_v4_state as state
 from scripts.release_effect_schema import remove_structured_pet_effects
 
@@ -39,15 +40,15 @@ def test_checkpoint_namespace_preserves_legacy(tmp_path: Path) -> None:
     root.mkdir()
     (root / 'legacy').write_text('untouched')
     (root / 'maintenance-cycle.json').write_text('verified notice history')
-    state.select(root, saved)
+    release_current_state.select(root, saved)
     assert not (root / 'legacy').exists()
     assert (root / 'maintenance-cycle.json').read_text() == 'verified notice history'
-    (root / 'checkpoint').write_text('v4')
-    state.merge(root, saved)
+    (root / 'checkpoint').write_text('current')
+    release_current_state.merge(root, saved)
     assert (root / 'legacy').read_text() == 'untouched'
-    state.select(root, saved)
-    assert (root / 'checkpoint').read_text() == 'v4'
-    state.merge(root, saved)
+    release_current_state.select(root, saved)
+    assert (root / 'checkpoint').read_text() == 'current'
+    release_current_state.merge(root, saved)
 
 
 @pytest.mark.parametrize(
@@ -73,30 +74,29 @@ def test_workflow_has_no_legacy_database_release_paths() -> None:
     workflow = Path('.github/workflows/build-seerapi-data-db.yml').read_text(
         encoding='utf-8'
     )
-    assert 'seerapi-data-latest' not in workflow
-    assert 'release_v5_bootstrap.py' in workflow
-    assert 'seerapi-data-history"' not in workflow
-    assert 'tag_name: seerapi-data-v5' in workflow
-    assert 'release-tag: seerapi-data-v5' in workflow
+    assert 'scripts/release_v4_state.py download' not in workflow
+    assert 'tag_name: seerapi-data-latest' in workflow
+    assert 'release-tag: seerapi-data-latest' in workflow
     assert 'seerapi-data-v5-history' in workflow
     assert workflow.index('id: verify_release') < workflow.index(
-        'Advertise verified v5 database digest'
+        'Advertise verified database digest'
     )
-    publish_marker = workflow.split('Advertise verified v5 database digest', 1)[1]
+    publish_marker = workflow.split('Advertise verified database digest', 1)[1]
     assert "if: steps.verify_release.outcome == 'success'" in publish_marker
     assert (
-        'gh release upload seerapi-data-v5 seerapi-v5-verified.sha256' in publish_marker
+        'gh release upload seerapi-data-latest seerapi-data-verified.sha256'
+        in publish_marker
     )
 
 
-def test_first_v4_publication_is_blocked_without_comparison_history() -> None:
+def test_publication_is_blocked_without_comparison_history() -> None:
     workflow = Path('.github/workflows/build-seerapi-data-db.yml').read_text(
         encoding='utf-8'
     )
     step = workflow.split('name: Download previous published database', 1)[1].split(
         'name: Pin a verified pre-maintenance content baseline', 1
     )[0]
-    assert 'First v5 publication blocked' in step
+    assert 'Publication blocked: seed the current release' in step
     assert 'exit 1' in step.split('else', 1)[1]
     assert workflow.index(
         'name: Download previous published database'
@@ -123,21 +123,21 @@ def test_bootstrap_requires_missing_release_not_missing_asset(
 ) -> None:
     target = tmp_path / 'previous.sqlite'
     monkeypatch.setattr(
-        state.subprocess,
+        release_current_state.subprocess,
         'run',
         lambda *a, **k: subprocess.CompletedProcess(a, 1, '', 'HTTP 404'),
     )
-    state.download_previous(target, 'owner/repo')
+    release_current_state.download_previous(target, 'owner/repo')
     assert not target.exists()
     monkeypatch.setattr(
-        state.subprocess,
+        release_current_state.subprocess,
         'run',
         lambda *a, **k: subprocess.CompletedProcess(a, 0, '{"assets": []}', ''),
     )
     with pytest.raises(ValueError, match='missing'):
-        state.download_previous(target, 'owner/repo')
+        release_current_state.download_previous(target, 'owner/repo')
     monkeypatch.setattr(
-        state.subprocess,
+        release_current_state.subprocess,
         'run',
         lambda *a, **k: subprocess.CompletedProcess(
             a,
@@ -148,11 +148,11 @@ def test_bootstrap_requires_missing_release_not_missing_asset(
         ),
     )
     with pytest.raises(ValueError, match='verification is missing'):
-        state.download_previous(target, 'owner/repo')
+        release_current_state.download_previous(target, 'owner/repo')
     monkeypatch.setattr(
-        state.subprocess,
+        release_current_state.subprocess,
         'run',
         lambda *a, **k: subprocess.CompletedProcess(a, 1, '', 'HTTP 403'),
     )
     with pytest.raises(RuntimeError):
-        state.download_previous(target, 'owner/repo')
+        release_current_state.download_previous(target, 'owner/repo')

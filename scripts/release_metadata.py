@@ -12,8 +12,6 @@ from typing import Any
 
 @dataclass(frozen=True, slots=True)
 class ReleaseMetadataContext:
-    schema_contract_version_key: str
-    schema_contract_version: str
     upstream_seerapi_url: str
     config_package_base_url: str
     effect_icon_asset_base_url: str
@@ -58,7 +56,6 @@ def build_release_metadata(
 ) -> dict[str, str]:
     """Build the stable public metadata contract from completed release facts."""
     return {
-        context.schema_contract_version_key: context.schema_contract_version,
         'built_at': str(int(built_at)),
         'upstream_seerapi_url': context.upstream_seerapi_url,
         'config_package_base_url': context.config_package_base_url,

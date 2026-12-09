@@ -692,11 +692,11 @@ def decide(
             relative,
             f'official portrait is not a decodable PNG; re-audit {rule.id}: {exc}',
         )
+    if actual_pixels == rule.pixels_sha:
+        return already_correct(rule, original, relative)
     if actual_pixels != rule.apply_pixels:
         reason = f'official portrait changed; re-audit {rule.id}: {actual_pixels} != {rule.apply_pixels}'
         return skipped(rule, original, relative, reason)
-    if actual_pixels == rule.pixels_sha:
-        return already_correct(rule, original, relative)
 
     data, donor_sha, donor_pixels = checked_donor(rule, base, offline, cache)
     entry, donor = corrected_entry(rule, base, data, donor_sha, donor_pixels)
@@ -822,22 +822,28 @@ def build(
         'changed': [
             {
                 'display_id': d.display_id,
-                'path': d.entry['path'],
-                'blob_sha1': d.entry['blob_sha1'],
-                'sha256': d.entry['sha256'],
-                'pixels_sha256': d.entry['pixels_sha256'],
+                'path': entries[str(d.display_id)]['path'],
+                'blob_sha1': entries[str(d.display_id)]['blob_sha1'],
+                'sha256': entries[str(d.display_id)]['sha256'],
+                'pixels_sha256': entries[str(d.display_id)]['pixels_sha256'],
                 'new_object': d.report_entry.get('new_object'),
                 'target': d.target,
             }
             for d in changed
         ],
         'new_objects': [
-            {'display_id': d.display_id, 'blob_sha1': d.entry['blob_sha1']}
+            {
+                'display_id': d.display_id,
+                'blob_sha1': entries[str(d.display_id)]['blob_sha1'],
+            }
             for d in changed
             if d.report_entry.get('new_object') is True
         ],
         'reused_objects': [
-            {'display_id': d.display_id, 'blob_sha1': d.entry['blob_sha1']}
+            {
+                'display_id': d.display_id,
+                'blob_sha1': entries[str(d.display_id)]['blob_sha1'],
+            }
             for d in changed
             if d.report_entry.get('new_object') is False
         ],

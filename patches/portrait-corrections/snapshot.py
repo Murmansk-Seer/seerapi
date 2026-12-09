@@ -1,10 +1,10 @@
-﻿"""Build, publish and read back a corrected portrait snapshot commit.
+"""Build, publish and read back a corrected portrait snapshot commit.
 
 The corrected portraits live as ordinary Git blobs in
-``Murmansk-Seer/seer-unity-assets``.  A snapshot is one commit whose parent is an
-audited ``base_revision`` of that repository and whose tree differs from the
-base tree only by the audited body PNGs plus the root ``portrait-assets.json``
-manifest.
+``Murmansk-Seer/seer-unity-assets``. The snapshot tree is built from the audited
+``base_revision`` and differs from it only by the audited body PNGs and the root
+``portrait-assets.json`` manifest. Subsequent publications append to the
+corrected branch so earlier published trees remain reachable.
 
 The manifest *inside* the tree cannot carry its own commit SHA (that would be a
 fixpoint), so it stores ``snapshot.revision = null``.  The published copy handed
@@ -16,6 +16,7 @@ other, against the tag and through the public mirror.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Sequence
 import hashlib
 import io
 import json
@@ -146,13 +147,15 @@ def load_staging(staging: Path) -> tuple[dict, bytes]:
         'Staged manifest has no frozen source identity',
     )
     entries = manifest.get('entries')
-    require(type(entries) is dict and entries, 'Staged manifest has no entries')
+    if not isinstance(entries, dict):
+        raise SnapshotError('Staged manifest must have an entries object')
     for key, entry in entries.items():
+        if not isinstance(key, str) or not isinstance(entry, dict):
+            raise SnapshotError(f'Invalid manifest entry for display ID {key!r}')
         ident = int(key)
         require(key == str(ident) and ident > 0, f'Invalid display ID: {key!r}')
         require(
-            type(entry) is dict
-            and entry.get('path') == f'{BODY}{ident}.png'
+            entry.get('path') == f'{BODY}{ident}.png'
             and SHA1.fullmatch(entry.get('blob_sha1', '')) is not None
             and SHA256.fullmatch(entry.get('sha256', '')) is not None
             and SHA256.fullmatch(entry.get('pixels_sha256', '')) is not None
@@ -199,7 +202,9 @@ def _tree_entries(repo: Path, tree: str) -> list[tuple[str, str, str, str]]:
     return rows
 
 
-def _put_path(repo: Path, tree: str | None, segments: list[str], blob_sha: str) -> str:
+def _put_path(
+    repo: Path, tree: str | None, segments: Sequence[str], blob_sha: str
+) -> str:
     """Replace or add one path using ``mktree``, never validating missing blobs."""
     rows = _tree_entries(repo, tree) if tree else []
     name = segments[0]
@@ -361,7 +366,7 @@ def is_ancestor(repo: Path, ancestor: str, descendant: str) -> bool:
 
 def _push(repo: Path, url: str, refspecs: list[str], token: str | None) -> None:
     result = subprocess.run(
-        ['git', 'push', '--porcelain', url, *refspecs],
+        ['git', 'push', '--atomic', '--porcelain', url, *refspecs],
         cwd=repo,
         capture_output=True,
         check=False,
@@ -538,6 +543,10 @@ def main() -> None:
         push_url = args.remote_url
 
     snapshot = build_snapshot(args.assets_repository, args.staging, args.base_revision)
+    require(
+        snapshot['manifest']['source']['base_revision'] == args.base_revision,
+        'Staged manifest was generated for a different official base revision',
+    )
     report = {
         'base_revision': args.base_revision,
         'tree': snapshot['tree'],
@@ -557,10 +566,15 @@ def main() -> None:
                 report.update(reused=True, commit=branch_tip)
                 snapshot['commit'] = branch_tip
             else:
-                require(
-                    is_ancestor(args.assets_repository, branch_tip, snapshot['commit']),
-                    'Existing snapshot branch is not an ancestor of the new commit',
+                snapshot['commit'] = commit_tree(
+                    args.assets_repository,
+                    snapshot['tree'],
+                    branch_tip,
+                    snapshot['manifest']['source']['config'],
+                    revision_date(snapshot['manifest']['source']['config']),
+                    len(snapshot['manifest']['entries']),
                 )
+                report['commit'] = snapshot['commit']
         result = push_snapshot(
             args.assets_repository,
             push_url,
@@ -605,4 +619,3 @@ def main() -> None:
 
 if __name__ == '__main__':
     main()
-

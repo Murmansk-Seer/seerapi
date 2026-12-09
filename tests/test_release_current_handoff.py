@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from scripts import release_v5_bootstrap, release_v5_state
+from scripts import release_current_state, release_v5_bootstrap
 from scripts.release_contract import schema_fingerprint
 from scripts.release_v5_bootstrap import verify_baseline
 
@@ -20,8 +20,8 @@ def test_v5_snapshot_rejects_older_contracts(tmp_path: Path, version: str) -> No
             'INSERT INTO seerapi_metadata VALUES (?, ?)',
             ('seerapi_schema_contract_version', version),
         )
-    with pytest.raises(ValueError, match='incompatible snapshot contract'):
-        release_v5_state.verify(path)
+    with pytest.raises(ValueError, match='schema manifest mismatch'):
+        release_current_state.verify(path)
 
 
 def test_v5_snapshot_rejects_unsealed_schema(tmp_path: Path) -> None:
@@ -33,7 +33,7 @@ def test_v5_snapshot_rejects_unsealed_schema(tmp_path: Path) -> None:
             ('seerapi_schema_contract_version', '5'),
         )
     with pytest.raises(ValueError, match='schema manifest mismatch'):
-        release_v5_state.verify(path)
+        release_current_state.verify(path)
 
 
 def test_v4_baseline_rejects_unbound_input(tmp_path: Path) -> None:
@@ -92,12 +92,15 @@ def test_v4_bound_baseline_is_readonly_comparison(tmp_path: Path, monkeypatch) -
         verify_baseline(path, checksum, binding, '2026-11-27T10:00:00+08:00')
 
 
-def test_workflow_uses_only_v5_publication_and_keeps_bootstrap_readonly() -> None:
+def test_workflow_uses_only_current_release_and_keeps_history_readonly() -> None:
     workflow = Path('.github/workflows/build-seerapi-data-db.yml').read_text()
-    assert 'tag_name: seerapi-data-v5' in workflow
-    assert 'gh release upload seerapi-data-v5 seerapi-v5-verified.sha256' in workflow
+    assert 'tag_name: seerapi-data-latest' in workflow
+    assert (
+        'gh release upload seerapi-data-latest seerapi-data-verified.sha256' in workflow
+    )
     assert 'gh release upload seerapi-data-v4' not in workflow
-    assert 'release_v5_bootstrap.py' in workflow
+    assert 'scripts/release_v4_state.py download' not in workflow
+    assert 'seerapi-data-v5"' not in workflow
     followup = workflow.split(
         'name: Pin a verified pre-maintenance content baseline', 1
     )[1]
@@ -106,6 +109,6 @@ def test_workflow_uses_only_v5_publication_and_keeps_bootstrap_readonly() -> Non
         'v4-weekly-pin-readonly'
     )
     assert 'from release_v5_bootstrap import verify_baseline' in followup
-    assert '::error::No verified v5 maintenance baseline' in followup
+    assert '::error::No verified maintenance baseline' in followup
     assert 'options+=(--bootstrap-projection' not in workflow
     assert 'if: ${{ false }}' not in workflow

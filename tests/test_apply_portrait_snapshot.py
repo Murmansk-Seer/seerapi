@@ -174,7 +174,7 @@ def test_manifest_without_revision_requires_stamping() -> None:
     ('mutation', 'match'),
     [
         (lambda payload: payload.update(format='other'), 'unexpected manifest format'),
-        (lambda payload: payload.update(entries={}), 'non-empty entries'),
+        (lambda payload: payload.update(entries=[]), 'entries object'),
         (
             lambda payload: payload.update(
                 snapshot={
@@ -258,14 +258,13 @@ def test_apply_rewrites_default_snapshot_and_binds_corrections(tmp_path: Path) -
     )
     assert len(metadata[applier.RENDER_ASSET_MANIFEST_REVISION_KEY]) == 64
     assert metadata[applier.RENDER_ASSET_MANIFEST_REVISION_KEY] != 'old'
-    rows = connection.execute(
-        'SELECT display_id, replacement_sha256, replacement_pixels_sha256, rule '
-        'FROM pet_portrait_correction ORDER BY display_id'
-    ).fetchall()
-    assert [row[:3] for row in rows] == [
-        (1289, CORRECTED_SHA256, PIXELS_1289),
-        (15829, NEW_SHA256, PIXELS_15829),
-    ]
+    assert metadata['portrait_asset_revision'] == REVISION
+    assert (
+        connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE name = 'pet_portrait_correction'"
+        ).fetchone()
+        is None
+    )
     assert (
         connection.execute(
             "SELECT 1 FROM sqlite_master WHERE name = 'pet_portrait_mapping'"
@@ -280,6 +279,28 @@ def test_apply_rejects_database_from_another_base(tmp_path: Path) -> None:
 
     with pytest.raises(applier.PortraitSnapshotError, match='base revision'):
         applier.apply_snapshot(connection, snapshot, release_revision='20261207161641')
+
+
+def test_empty_snapshot_preserves_original_asset_identity(tmp_path: Path) -> None:
+    connection = _database(tmp_path)
+    payload = _manifest_payload()
+    payload['entries'] = {}
+    snapshot = applier.PortraitSnapshot.from_payload(payload)
+    query = (
+        'SELECT sha256, source FROM render_asset_manifest '
+        "WHERE asset_kind = 'pet_body' AND asset_key = '1289'"
+    )
+    original_sha, original_source = connection.execute(query).fetchone()
+
+    result = applier.apply_snapshot(
+        connection, snapshot, release_revision='20261207161641'
+    )
+
+    assert result.corrected_rows == result.inserted_rows == 0
+    assert connection.execute(query).fetchone() == (
+        original_sha,
+        original_source.replace(BASE, REVISION, 1),
+    )
 
 
 def test_apply_rejects_source_path_that_does_not_match_manifest(tmp_path: Path) -> None:

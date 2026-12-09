@@ -10,7 +10,7 @@ is required.
 1. Check the active rows against the new official release inputs. A missing
    baseline or changed fingerprint does not prove the artwork is fixed.
    Revalidate a changed row before applying it again. Keep `15829` conditional:
-   it is absent from the v5 asset inventory, and only a client with matching
+   it is absent from the frozen official asset inventory, and only a client with matching
    official portrait and model evidence may apply it.
 2. Export the verified directory and attach its unchanged manifest bytes to
    the existing data Release as `portrait-corrections-manifest.json`. Attach
@@ -49,19 +49,19 @@ maintainer approval.
 
 ## Murmansk-Seer operation
 
-The fork's **Verify v5 Portrait Corrections** workflow runs after a successful
-v5 database workflow, with hourly catch-up at minute 23. For a new digest it verifies the database and both
-markers, the released rules and PNGs, the frozen v5 mirror portraits, and
+The fork's **Verify Portrait Corrections** workflow runs after a successful
+current database workflow, with hourly catch-up at minute 23. For a new digest it verifies the database and both
+markers, the released rules and PNGs, the frozen official mirror portraits, and
 official model aliases, dependencies, and camera settings. It only changes
-the optional index after those checks. An unexpected official change requires
+both discovery indexes after those checks. An unexpected official change requires
 review; even matching replacement pixels alone do not authorize retirement.
 
 The fork's Pages workflow checks for a new verified index at minutes 13 and
 43 of each hour. It rechecks the active database digest, release marker,
 manifest and PNG digests before deployment. An unchanged index is a no-op;
-a mismatch keeps the previous Pages deployment. Follow the current v5
-verification marker rather than accepting an old index during this interval.
-Neither workflow writes to the official portrait cache or changes the v5
+a mismatch keeps the previous Pages deployment. Follow the current
+`seerapi-data-verified.sha256` marker rather than accepting an old index during this interval.
+Neither workflow writes to the official portrait cache or changes the current
 database. The two published URLs may temporarily disagree during deployment;
 clients must not apply new entries from a mismatched pair.
 
@@ -72,7 +72,7 @@ otherwise render the fresh official image and retain the inactive local record
 for inspection or removal. If the official image already matches the
 replacement, no overlay is necessary. A different replacement for the same ID
 requires an explicit override; importing another ID never replaces it.
-# Unified v5 data
+# Unified current data
 
 The default SQLite includes effective portrait PNGs in
 `pet_portrait_correction`, keyed by display ID. Official asset provenance in

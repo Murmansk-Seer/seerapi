@@ -36,7 +36,8 @@ def test_publish_workflow_materializes_then_publishes() -> None:
     readback = text.index('--published-manifest')
     assert materialize < publish < readback
     assert 'SEERAPI_ASSET_TOKEN: ${{ secrets.SEERAPI_ASSET_TOKEN }}' in text
-    assert '--base-revision "${{ inputs.base_revision }}"' in text
+    assert 'BASE_REVISION: ${{ inputs.base_revision }}' in text
+    assert '--base-revision "${BASE_REVISION}"' in text
     assert 'portrait-corrected-${{ steps.config.outputs.version }}' in text
     assert 'actions/upload-artifact@v4' in text
 

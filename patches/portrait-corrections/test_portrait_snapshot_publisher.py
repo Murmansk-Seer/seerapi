@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import hashlib
-import json
 from io import BytesIO
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -14,7 +14,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import snapshot  # noqa: E402
+import snapshot
 
 CONFIG = '20261207150635'
 
@@ -52,7 +52,9 @@ def make_staging(
     body = staging / 'body' / f'{ident}.png'
     image.save(body)
     raw = body.read_bytes()
-    blob = run(repo, 'hash-object', '--no-filters', '--stdin', data=raw).decode().strip()
+    blob = (
+        run(repo, 'hash-object', '--no-filters', '--stdin', data=raw).decode().strip()
+    )
     manifest = {
         'format': snapshot.FORMAT,
         'snapshot': {
@@ -66,7 +68,9 @@ def make_staging(
                 'path': f'{snapshot.BODY}{ident}.png',
                 'blob_sha1': blob,
                 'sha256': hashlib.sha256(raw).hexdigest(),
-                'pixels_sha256': hashlib.sha256(image.convert('RGBA').tobytes()).hexdigest(),
+                'pixels_sha256': hashlib.sha256(
+                    image.convert('RGBA').tobytes()
+                ).hexdigest(),
                 'rule': 'desktop_reciprocal_swap',
             }
         },
@@ -89,9 +93,9 @@ def test_snapshot_commit_is_deterministic_and_minimal(
         f'{snapshot.BODY}5.png',
         snapshot.MANIFEST_PATH,
     }
-    assert run(repo, 'show', '-s', '--format=%an <%ae>', first['commit']).decode().strip() == (
-        'SeerAPI <seerapi@users.noreply.github.com>'
-    )
+    assert run(
+        repo, 'show', '-s', '--format=%an <%ae>', first['commit']
+    ).decode().strip() == ('SeerAPI <seerapi@users.noreply.github.com>')
     assert run(repo, 'show', '-s', '--format=%s', first['commit']).decode().strip() == (
         f'feat(assets): publish corrected pet portraits for {CONFIG}'
     )
@@ -103,15 +107,17 @@ def test_tree_diff_rejects_unlisted_paths(
     repo, base = assets
     staging, manifest = make_staging(tmp_path, repo)
     tree = snapshot.build_tree(
-        repo, base, staging, manifest['entries'], (staging / snapshot.MANIFEST_PATH).read_bytes()
+        repo,
+        base,
+        staging,
+        manifest['entries'],
+        (staging / snapshot.MANIFEST_PATH).read_bytes(),
     )
     with pytest.raises(snapshot.SnapshotError, match='beyond the audited paths'):
         snapshot.verify_tree_diff(repo, base, tree, {})
 
 
-def test_staged_revision_must_be_null(
-    tmp_path: Path, assets: tuple[Path, str]
-) -> None:
+def test_staged_revision_must_be_null(tmp_path: Path, assets: tuple[Path, str]) -> None:
     repo, _ = assets
     staging, _ = make_staging(tmp_path, repo, revision='1' * 40)
     with pytest.raises(snapshot.SnapshotError, match='null revision'):
@@ -130,7 +136,9 @@ def test_tampered_staged_bytes_are_rejected(
 
 def test_stamped_manifest_marks_the_commit() -> None:
     manifest = {'format': snapshot.FORMAT, 'entries': {}, 'source': {}}
-    data = json.loads(snapshot.stamped(manifest, 'b' * 40, 'portrait-corrected-20261207'))
+    data = json.loads(
+        snapshot.stamped(manifest, 'b' * 40, 'portrait-corrected-20261207')
+    )
     assert data['snapshot'] == {
         'repository': snapshot.REPOSITORY,
         'ref': 'portrait-corrected-20261207',
@@ -161,10 +169,20 @@ def test_readback_uses_tag_for_raw_and_commit_for_jsdelivr(monkeypatch) -> None:
         return png if url.endswith('body/5.png') else manifest
 
     monkeypatch.setattr(snapshot, '_get', fake_get)
-    results = snapshot.readback_verify('o/r', 'portrait-corrected-x', commit, {'5': entry}, manifest)
-    raw = [url for url in seen if 'raw.githubusercontent.com' in url and url.endswith('body/5.png')]
-    jsdelivr = [url for url in seen if 'cdn.jsdelivr.net' in url and url.endswith('body/5.png')]
-    assert raw and jsdelivr and len(results) == 4
+    results = snapshot.readback_verify(
+        'o/r', 'portrait-corrected-x', commit, {'5': entry}, manifest
+    )
+    raw = [
+        url
+        for url in seen
+        if 'raw.githubusercontent.com' in url and url.endswith('body/5.png')
+    ]
+    jsdelivr = [
+        url for url in seen if 'cdn.jsdelivr.net' in url and url.endswith('body/5.png')
+    ]
+    assert raw
+    assert jsdelivr
+    assert len(results) == 4
     assert all('/portrait-corrected-x/body/5.png' in url for url in raw)
     assert all(f'/gh/o/r@{commit}/body/5.png' in url for url in jsdelivr)
 
