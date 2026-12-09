@@ -1,0 +1,97 @@
+name: Promote SeerAPI Data Latest
+
+on:
+  workflow_run:
+    workflows: [Build SeerAPI Data DB]
+    branches: [main]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: seerapi-data-latest
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    if: >-
+      github.repository == 'Murmansk-Seer/seerapi' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_RELEASE: seerapi-data-v5
+      TARGET_RELEASE: seerapi-data-latest
+    steps:
+      - name: Download the verified v5 publication
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/promote-latest"
+          mkdir -p "$work/source" "$work/readback"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$SOURCE_RELEASE" > "$work/source-release.json"
+          gh release download "$SOURCE_RELEASE" --repo "$GITHUB_REPOSITORY" --dir "$work/source" \
+            --pattern seerapi-data.sqlite \
+            --pattern seerapi-data.sqlite.sha256 \
+            --pattern seerapi-v5-verified.sha256 \
+            --pattern seer-supplement-index.json \
+            --pattern portrait-assets.json \
+            --pattern jiuqing_supplement.json \
+            --clobber
+
+      - name: Verify every byte before advertising it
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/promote-latest"
+          asset_digest() {
+            jq -er --arg name "$1" '.assets[]|select(.name==$name)|.digest|select(test("^sha256:[a-f0-9]{64}$"))' \
+              "$work/source-release.json"
+          }
+          cmp "$work/source/seerapi-data.sqlite.sha256" "$work/source/seerapi-v5-verified.sha256"
+          (cd "$work/source" && sha256sum --check seerapi-data.sqlite.sha256)
+          for name in seerapi-data.sqlite seerapi-data.sqlite.sha256 seerapi-v5-verified.sha256 \
+            seer-supplement-index.json portrait-assets.json jiuqing_supplement.json; do
+            [[ -f "$work/source/$name" ]]
+            actual="$(sha256sum "$work/source/$name" | cut -d' ' -f1)"
+            [[ "$(asset_digest "$name")" == "sha256:$actual" ]]
+          done
+          jq -e '.format == "seer-portrait-assets/1" and (.entries | length > 0) and
+            (.snapshot.revision | test("^[0-9a-f]{40}$"))' "$work/source/portrait-assets.json" > /dev/null
+          jq -e '.format == "seer-supplement-index" and (.publication.database_sha256 | test("^[a-f0-9]{64}$"))' \
+            "$work/source/seer-supplement-index.json" > /dev/null
+          [[ "$(jq -r '.publication.database_sha256' "$work/source/seer-supplement-index.json")" == \
+            "$(cut -d' ' -f1 "$work/source/seerapi-data.sqlite.sha256")" ]]
+
+      - name: Point the mutable latest release at the verified snapshot
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/promote-latest"
+          assets=(
+            "$work/source/seerapi-data.sqlite"
+            "$work/source/seerapi-data.sqlite.sha256"
+            "$work/source/seerapi-v5-verified.sha256"
+            "$work/source/seer-supplement-index.json"
+            "$work/source/portrait-assets.json"
+            "$work/source/jiuqing_supplement.json"
+          )
+          if ! gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TARGET_RELEASE" > /dev/null 2>&1; then
+            gh release create "$TARGET_RELEASE" --repo "$GITHUB_REPOSITORY" --title "$TARGET_RELEASE" \
+              --notes "Mutable pointer to the latest verified SeerAPI database publication."
+          fi
+          gh release upload "$TARGET_RELEASE" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release download "$TARGET_RELEASE" --repo "$GITHUB_REPOSITORY" --dir "$work/readback" \
+            --pattern seerapi-data.sqlite \
+            --pattern seerapi-data.sqlite.sha256 \
+            --pattern seerapi-v5-verified.sha256 \
+            --pattern seer-supplement-index.json \
+            --pattern portrait-assets.json \
+            --pattern jiuqing_supplement.json \
+            --clobber
+          for name in seerapi-data.sqlite seerapi-data.sqlite.sha256 seerapi-v5-verified.sha256 \
+            seer-supplement-index.json portrait-assets.json jiuqing_supplement.json; do
+            cmp "$work/source/$name" "$work/readback/$name"
+          done
