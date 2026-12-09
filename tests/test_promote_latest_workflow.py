@@ -42,6 +42,7 @@ def test_promotion_verifies_every_advertised_asset() -> None:
     assert 'asset_digest "$name"' in body
     assert "seerapi-data.sqlite.sha256" in body
     assert "seerapi-v5-verified.sha256" in body
+    assert "seerapi-data-verified.sha256" in body
     assert "seer-portrait-assets/1" in body
     assert "seer-supplement-index" in body
     assert "cmp " in body
